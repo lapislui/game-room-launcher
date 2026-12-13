@@ -1,7 +1,11 @@
 extends CharacterBody3D
-## First-person controller: mouse look, WASD, sprint, jump,
-## and it pushes loose physics objects it walks into.
+## First-person controller: mouse look, WASD, sprint, jump, pushes loose
+## physics objects, and tells main.gd which interactable it is looking at.
 ## The node's origin sits at the player's feet.
+
+signal focus_changed(target: Node)
+signal interacted(target: Node)
+signal remove_requested(target: Node)
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
@@ -13,10 +17,16 @@ const EYE_HEIGHT := 1.6
 const BODY_HEIGHT := 1.8
 const BODY_RADIUS := 0.35
 const MAX_PITCH_DEG := 85.0
+const INTERACT_DISTANCE := 3.0
+
+## Set by main.gd while a dialog is open: no looking, moving or interacting.
+var input_locked := false
+var focused: Node = null
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var head: Node3D
 var camera: Camera3D
+var _ray: RayCast3D
 
 
 func _ready() -> void:
@@ -39,10 +49,20 @@ func _ready() -> void:
 	camera.current = true
 	head.add_child(camera)
 
+	# Walls and crates block the ray, so you can't use a game through a wall.
+	_ray = RayCast3D.new()
+	_ray.name = "InteractRay"
+	_ray.target_position = Vector3(0.0, 0.0, -INTERACT_DISTANCE)
+	_ray.add_exception(self)
+	camera.add_child(_ray)
+
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if input_locked:
+		return
+
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 	var motion := event as InputEventMouseMotion
@@ -60,15 +80,25 @@ func _unhandled_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
 	if click and click.pressed and not captured:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
+
+	if focused == null or not captured:
+		return
+	if event.is_action_pressed("interact"):
+		interacted.emit(focused)
+	elif event.is_action_pressed("remove_game"):
+		remove_requested.emit(focused)
 
 
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= gravity * delta
-	elif Input.is_action_just_pressed("jump"):
+	elif not input_locked and Input.is_action_just_pressed("jump"):
 		velocity.y = JUMP_VELOCITY
 
-	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir := Vector2.ZERO
+	if not input_locked:
+		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var speed := SPRINT_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
 	var weight := clampf(ACCELERATION * delta, 0.0, 1.0)
@@ -77,6 +107,36 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_push_rigid_bodies()
+	_update_focus()
+
+
+## Drop the current focus, e.g. before main.gd rebuilds the game cases.
+func clear_focus() -> void:
+	if is_instance_valid(focused) and focused.has_method("set_focused"):
+		focused.set_focused(false)
+	focused = null
+	focus_changed.emit(null)
+
+
+func _update_focus() -> void:
+	if focused != null and not is_instance_valid(focused):
+		focused = null
+		focus_changed.emit(null)
+
+	var hit: Node = null
+	if _ray.is_colliding():
+		var collider := _ray.get_collider() as Node
+		if collider and collider.is_in_group("interactable") and not collider.is_queued_for_deletion():
+			hit = collider
+
+	if hit == focused:
+		return
+	if focused != null and focused.has_method("set_focused"):
+		focused.set_focused(false)
+	focused = hit
+	if focused != null and focused.has_method("set_focused"):
+		focused.set_focused(true)
+	focus_changed.emit(focused)
 
 
 func _push_rigid_bodies() -> void:
