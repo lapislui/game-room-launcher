@@ -1,0 +1,13 @@
+# Godot 4 cache and imports
+.godot/
+*.import
+export_presets.cfg
+
+# Builds
+build/
+*.exe
+*.pck
+
+# OS junk
+.DS_Store
+Thumbs.db
