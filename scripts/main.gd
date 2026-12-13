@@ -13,9 +13,28 @@ const PEDESTAL_HEIGHT := 0.9
 const PEDESTAL_RADIUS := 0.38
 const ADD_STATION_POS := Vector3(-2.2, 0.0, 1.6)  # front-left of the spawn, visible on first launch
 const SCAN_STATION_POS := Vector3(2.2, 0.0, 1.6)  # front-right of the spawn
+const DESK_POS := Vector3(0.0, 0.0, 1.5)  # console + TV, straight ahead of the spawn
+
+const DOOR_Z := 3.6  # doorway in the east wall runs from here...
+const DOOR_WIDTH := 1.2  # ...this far along z
+const DOOR_HEIGHT := 2.2
+const LOUNGE_SIZE := Vector3(5.0, 4.0, 6.0)
+const LOUNGE_CENTER := Vector3(6.0 + 0.3 + 2.5, 0.0, 3.0)  # just east of the main room
+
+const MAIN_LIGHTS := "main_lights"
+const LOUNGE_LIGHTS := "lounge_lights"
 
 const PlayerScript := preload("res://scripts/player.gd")
 const GameCaseScript := preload("res://scripts/game_case.gd")
+const PedestalScript := preload("res://scripts/props/pedestal.gd")
+const DoorScript := preload("res://scripts/props/door.gd")
+const DrawerScript := preload("res://scripts/props/drawer.gd")
+const LightSwitchScript := preload("res://scripts/props/light_switch.gd")
+const TVScript := preload("res://scripts/props/tv.gd")
+const RadioScript := preload("res://scripts/props/radio.gd")
+const ChairScript := preload("res://scripts/props/chair.gd")
+const ConsoleScript := preload("res://scripts/props/console.gd")
+const TVRemoteScript := preload("res://scripts/props/tv_remote.gd")
 
 const FLOOR_COLOR := Color(0.32, 0.24, 0.18)
 const WALL_COLOR := Color(0.78, 0.74, 0.68)
@@ -23,6 +42,8 @@ const CEILING_COLOR := Color(0.9, 0.9, 0.9)
 const PEDESTAL_COLOR := Color(0.16, 0.16, 0.18)
 const ADD_STATION_COLOR := Color(0.2, 0.75, 0.45)
 const SCAN_STATION_COLOR := Color(0.25, 0.5, 0.9)
+const LOUNGE_FLOOR_COLOR := Color(0.28, 0.3, 0.34)
+const LOUNGE_WALL_COLOR := Color(0.62, 0.7, 0.66)
 
 ## Overridable before the node enters the tree (the smoke test uses its own files).
 var library_path := GameLibrary.DEFAULT_PATH
@@ -32,6 +53,11 @@ var scan_on_startup := true
 var library: GameLibrary
 var settings: LauncherSettings
 var player: CharacterBody3D
+var tv: StaticBody3D
+var console: StaticBody3D
+
+var _env: Environment
+var _lights_on := {MAIN_LIGHTS: true, LOUNGE_LIGHTS: true}
 
 var _games_root: Node3D
 var _prompt_label: Label
@@ -59,7 +85,7 @@ func _ready() -> void:
 	_setup_input_map()
 	_build_environment()
 	_build_room()
-	_spawn_props()
+	_build_lounge()
 	_spawn_player()
 	_build_hud()
 	_build_dialogs()
@@ -92,7 +118,7 @@ func _exit_tree() -> void:
 
 # Controls live here (not in project.godot) so the bindings are readable in one place.
 func _setup_input_map() -> void:
-	var bindings := {
+	var keys := {
 		"move_forward": [KEY_W, KEY_UP],
 		"move_back": [KEY_S, KEY_DOWN],
 		"move_left": [KEY_A, KEY_LEFT],
@@ -102,32 +128,41 @@ func _setup_input_map() -> void:
 		"toggle_mouse": [KEY_ESCAPE],
 		"interact": [KEY_E],
 		"remove_game": [KEY_X],
+		"flashlight": [KEY_F],
 	}
-	for action: String in bindings:
+	for action: String in keys:
 		if InputMap.has_action(action):
 			continue
 		InputMap.add_action(action)
-		for keycode: Key in bindings[action]:
+		for keycode: Key in keys[action]:
 			var event := InputEventKey.new()
 			event.physical_keycode = keycode
 			InputMap.action_add_event(action, event)
 
+	var mouse := {"throw": MOUSE_BUTTON_LEFT, "use_held": MOUSE_BUTTON_RIGHT}
+	for action: String in mouse:
+		if InputMap.has_action(action):
+			continue
+		InputMap.add_action(action)
+		var event := InputEventMouseButton.new()
+		event.button_index = mouse[action]
+		InputMap.action_add_event(action, event)
 
-# ---------------------------------------------------------------- room
+
+# ---------------------------------------------------------------- main room
 
 func _build_environment() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.05, 0.05, 0.07)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.6, 0.55, 0.65)
-	env.ambient_light_energy = 0.45
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.glow_enabled = true
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color(0.05, 0.05, 0.07)
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color(0.6, 0.55, 0.65)
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.glow_enabled = true
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
-	world_env.environment = env
+	world_env.environment = _env
 	add_child(world_env)
 
 	var light_positions: Array[Vector3] = [
@@ -138,10 +173,12 @@ func _build_environment() -> void:
 		var light := OmniLight3D.new()
 		light.position = pos
 		light.omni_range = 10.0
-		light.light_energy = 1.4
+		light.light_energy = 1.6
 		light.light_color = Color(1.0, 0.9, 0.78)
 		light.shadow_enabled = true
+		light.add_to_group(MAIN_LIGHTS)
 		add_child(light)
+	_apply_ambient()
 
 
 func _build_room() -> void:
@@ -150,42 +187,217 @@ func _build_room() -> void:
 	var d := ROOM_SIZE.z
 	var t := WALL_THICKNESS
 
-	_add_static_box("Floor", Vector3(w, t, d), Vector3(0, -t / 2.0, 0), FLOOR_COLOR)
-	_add_static_box("Ceiling", Vector3(w, t, d), Vector3(0, h + t / 2.0, 0), CEILING_COLOR)
-	_add_static_box("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), WALL_COLOR)
-	_add_static_box("WallSouth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, d / 2.0 + t / 2.0), WALL_COLOR)
-	_add_static_box("WallWest", Vector3(t, h, d), Vector3(-w / 2.0 - t / 2.0, h / 2.0, 0), WALL_COLOR)
-	_add_static_box("WallEast", Vector3(t, h, d), Vector3(w / 2.0 + t / 2.0, h / 2.0, 0), WALL_COLOR)
+	add_child(Build.static_box("Floor", Vector3(w, t, d), Vector3(0, -t / 2.0, 0), FLOOR_COLOR))
+	add_child(Build.static_box("Ceiling", Vector3(w, t, d), Vector3(0, h + t / 2.0, 0), CEILING_COLOR))
+	add_child(Build.static_box("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), WALL_COLOR))
+	add_child(Build.static_box("WallSouth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, d / 2.0 + t / 2.0), WALL_COLOR))
+	add_child(Build.static_box("WallWest", Vector3(t, h, d), Vector3(-w / 2.0 - t / 2.0, h / 2.0, 0), WALL_COLOR))
+
+	# East wall, with a doorway into the lounge.
+	var east_x := w / 2.0 + t / 2.0
+	var door_end := DOOR_Z + DOOR_WIDTH
+	var north_len := DOOR_Z + d / 2.0
+	var south_len := d / 2.0 - door_end
+	add_child(Build.static_box("WallEast", Vector3(t, h, north_len), Vector3(east_x, h / 2.0, -d / 2.0 + north_len / 2.0), WALL_COLOR))
+	add_child(Build.static_box("WallEastSouth", Vector3(t, h, south_len), Vector3(east_x, h / 2.0, door_end + south_len / 2.0), WALL_COLOR))
+	add_child(Build.static_box("DoorLintel", Vector3(t, h - DOOR_HEIGHT, DOOR_WIDTH), Vector3(east_x, (h + DOOR_HEIGHT) / 2.0, DOOR_Z + DOOR_WIDTH / 2.0), WALL_COLOR))
+
+	var hinge := Node3D.new()
+	hinge.name = "DoorHinge"
+	hinge.position = Vector3(east_x, 0.0, DOOR_Z + 0.01)
+	var door: AnimatableBody3D = DoorScript.new()
+	door.setup()
+	hinge.add_child(door)
+	add_child(hinge)
+
+	# Light switches either side of the doorway.
+	_add_switch("MainSwitch", MAIN_LIGHTS, Vector3(east_x - t / 2.0 - 0.011, 1.3, DOOR_Z - 0.7), -PI / 2.0)
+	_add_switch("LoungeSwitch", LOUNGE_LIGHTS, Vector3(east_x + t / 2.0 + 0.011, 1.3, DOOR_Z - 0.7), PI / 2.0)
+
+	_build_desk()
 
 
-func _add_static_box(node_name: String, size: Vector3, pos: Vector3, color: Color) -> StaticBody3D:
-	var body := StaticBody3D.new()
-	body.name = node_name
-	body.position = pos
-	body.add_child(_make_box_collision(size))
-	body.add_child(_make_mesh(_box_mesh(size), color, 0.85))
-	add_child(body)
-	return body
+func _add_switch(node_name: String, group_name: String, pos: Vector3, yaw: float) -> void:
+	var light_switch: StaticBody3D = LightSwitchScript.new()
+	light_switch.name = node_name
+	light_switch.setup(group_name)
+	light_switch.position = pos
+	light_switch.rotation.y = yaw
+	light_switch.toggled.connect(_on_switch_toggled)
+	add_child(light_switch)
 
 
-# Loose crates in the corner by the spawn point, for the physics fun.
-func _spawn_props() -> void:
+## Desk in front of the spawn with the console (insert cases to play) and the TV.
+func _build_desk() -> void:
+	var desk := StaticBody3D.new()
+	desk.name = "Desk"
+	desk.position = DESK_POS
+	var wood := Build.material(Color(0.3, 0.22, 0.16), 0.6)
+	Build.add_box(desk, Vector3(1.8, 0.05, 0.7), Vector3(0, 0.75, 0), wood)
+	for x in [-0.85, 0.85]:
+		for z in [-0.3, 0.3]:
+			Build.add_box(desk, Vector3(0.05, 0.73, 0.05), Vector3(x, 0.365, z), wood)
+	add_child(desk)
+
+	console = ConsoleScript.new()
+	console.setup()
+	console.position = DESK_POS + Vector3(-0.45, 0.775, 0.05)
+	console.game_inserted.connect(_launch_case)
+	add_child(console)
+
+	tv = TVScript.new()
+	tv.setup()
+	tv.position = DESK_POS + Vector3(0.4, 0.775, -0.12)
+	add_child(tv)
+
+
+# ---------------------------------------------------------------- lounge
+
+## Second room behind the door: cabinet with drawers, radio, chair, side table,
+## crates and a few things to pick up.
+func _build_lounge() -> void:
+	var c := LOUNGE_CENTER
+	var s := LOUNGE_SIZE
+	var t := WALL_THICKNESS
+	var lounge := Node3D.new()
+	lounge.name = "Lounge"
+	add_child(lounge)
+
+	lounge.add_child(Build.static_box("LoungeFloor", Vector3(s.x, t, s.z), Vector3(c.x, -t / 2.0, c.z), LOUNGE_FLOOR_COLOR))
+	lounge.add_child(Build.static_box("LoungeCeiling", Vector3(s.x, t, s.z), Vector3(c.x, s.y + t / 2.0, c.z), CEILING_COLOR))
+	lounge.add_child(Build.static_box("LoungeWallNorth", Vector3(s.x + t, s.y, t), Vector3(c.x + t / 2.0, s.y / 2.0, c.z - s.z / 2.0 - t / 2.0), LOUNGE_WALL_COLOR))
+	lounge.add_child(Build.static_box("LoungeWallSouth", Vector3(s.x + t, s.y, t), Vector3(c.x + t / 2.0, s.y / 2.0, c.z + s.z / 2.0 + t / 2.0), LOUNGE_WALL_COLOR))
+	lounge.add_child(Build.static_box("LoungeWallEast", Vector3(t, s.y, s.z + 2.0 * t), Vector3(c.x + s.x / 2.0 + t / 2.0, s.y / 2.0, c.z), LOUNGE_WALL_COLOR))
+
+	var lamp := OmniLight3D.new()
+	lamp.name = "LoungeLamp"
+	lamp.position = Vector3(c.x, s.y - 0.5, c.z)
+	lamp.omni_range = 8.0
+	lamp.light_energy = 1.3
+	lamp.light_color = Color(1.0, 0.85, 0.65)
+	lamp.shadow_enabled = true
+	lamp.add_to_group(LOUNGE_LIGHTS)
+	lounge.add_child(lamp)
+
+	var east_inner := c.x + s.x / 2.0
+	_build_cabinet(lounge, Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(east_inner - 0.26, 0.0, c.z)))
+
+	var chair: StaticBody3D = ChairScript.new()
+	chair.setup()
+	chair.position = Vector3(east_inner - 1.6, 0.0, c.z)
+	chair.rotation.y = PI / 2.0  # faces the cabinet and radio
+	lounge.add_child(chair)
+
+	var table := StaticBody3D.new()
+	table.name = "SideTable"
+	table.position = Vector3(east_inner - 1.6, 0.0, c.z - 1.1)
+	var wood := Build.material(Color(0.5, 0.35, 0.22), 0.7)
+	Build.add_box(table, Vector3(0.6, 0.04, 0.6), Vector3(0, 0.53, 0), wood)
+	Build.add_box(table, Vector3(0.08, 0.51, 0.08), Vector3(0, 0.255, 0), wood)
+	Build.add_box(table, Vector3(0.4, 0.03, 0.4), Vector3(0, 0.015, 0), wood)
+	lounge.add_child(table)
+	var table_top := table.position.y + 0.55
+	_add_small_item(lounge, "Mug", "mug", true, Vector3(0.09, 0.11, 0.09), Color(0.9, 0.9, 0.85),
+			Transform3D(Basis(), table.position + Vector3(0.12, table_top + 0.06, 0.08)))
+	_add_small_item(lounge, "Book", "book", false, Vector3(0.17, 0.04, 0.24), Color(0.6, 0.15, 0.2),
+			Transform3D(Basis(Vector3.UP, 0.3), table.position + Vector3(-0.1, table_top + 0.025, -0.05)))
+
 	var crates := [
-		{"pos": Vector3(4.6, 0.6, 4.6), "size": 0.6, "color": Color(0.8, 0.45, 0.2)},
-		{"pos": Vector3(3.8, 0.6, 4.8), "size": 0.5, "color": Color(0.25, 0.55, 0.8)},
-		{"pos": Vector3(4.7, 0.6, 3.7), "size": 0.7, "color": Color(0.35, 0.7, 0.4)},
-		{"pos": Vector3(4.6, 1.4, 4.6), "size": 0.45, "color": Color(0.75, 0.3, 0.45)},
+		{"pos": Vector3(east_inner - 0.5, 0.35, c.z + s.z / 2.0 - 0.5), "size": 0.6, "color": Color(0.8, 0.45, 0.2)},
+		{"pos": Vector3(east_inner - 1.2, 0.3, c.z + s.z / 2.0 - 0.45), "size": 0.5, "color": Color(0.25, 0.55, 0.8)},
+		{"pos": Vector3(east_inner - 0.5, 0.4, c.z + s.z / 2.0 - 1.25), "size": 0.7, "color": Color(0.35, 0.7, 0.4)},
+		{"pos": Vector3(east_inner - 0.5, 0.95, c.z + s.z / 2.0 - 0.5), "size": 0.45, "color": Color(0.75, 0.3, 0.45)},
 	]
 	for i in crates.size():
-		var c: Dictionary = crates[i]
-		var size := Vector3.ONE * float(c["size"])
-		var body := RigidBody3D.new()
-		body.name = "Crate%d" % i
-		body.mass = 2.0
-		body.position = c["pos"]
-		body.add_child(_make_box_collision(size))
-		body.add_child(_make_mesh(_box_mesh(size), c["color"], 0.6))
-		add_child(body)
+		var crate_data: Dictionary = crates[i]
+		var size := Vector3.ONE * float(crate_data["size"])
+		var crate := Pickable.new()
+		crate.name = "Crate%d" % i
+		crate.display_name = "crate"
+		crate.mass = 2.0
+		crate.position = crate_data["pos"]
+		Build.add_box(crate, size, Vector3.ZERO, Build.material(crate_data["color"], 0.6))
+		lounge.add_child(crate)
+
+
+## Cabinet with three working drawers and the radio on top. The TV remote is
+## in the top drawer, a notebook in the middle one.
+func _build_cabinet(parent: Node3D, xform: Transform3D) -> void:
+	var cabinet := Node3D.new()
+	cabinet.name = "Cabinet"
+	cabinet.transform = xform
+	parent.add_child(cabinet)
+
+	var frame := StaticBody3D.new()
+	frame.name = "Frame"
+	var wood := Build.material(Color(0.4, 0.28, 0.18), 0.75)
+	Build.add_box(frame, Vector3(0.03, 0.8, 0.5), Vector3(-0.365, 0.4, 0), wood)
+	Build.add_box(frame, Vector3(0.03, 0.8, 0.5), Vector3(0.365, 0.4, 0), wood)
+	Build.add_box(frame, Vector3(0.76, 0.03, 0.5), Vector3(0, 0.815, 0), wood)
+	Build.add_box(frame, Vector3(0.76, 0.04, 0.5), Vector3(0, 0.02, 0), wood)
+	Build.add_box(frame, Vector3(0.76, 0.8, 0.02), Vector3(0, 0.4, -0.24), wood)
+	cabinet.add_child(frame)
+
+	var drawers: Array[AnimatableBody3D] = []
+	var rows: Array[float] = [0.67, 0.42, 0.17]
+	for i in rows.size():
+		var drawer: AnimatableBody3D = DrawerScript.new()
+		drawer.name = "Drawer%d" % i
+		drawer.setup(Color(0.5, 0.36, 0.24))
+		drawer.position = Vector3(0, rows[i], 0.02)
+		cabinet.add_child(drawer)
+		drawers.append(drawer)
+
+	var drawer_floor := -DrawerScript.SIZE.y / 2.0 + 0.01
+	var remote: Pickable = TVRemoteScript.new()
+	remote.setup()
+	remote.transform = xform * Transform3D(Basis(Vector3.UP, 0.2), Vector3(0.12, rows[0] + drawer_floor + 0.02, 0.02))
+	parent.add_child(remote)
+	drawers[0].contents.append(remote)
+
+	var notebook := _add_small_item(parent, "Notebook", "notebook", false, Vector3(0.15, 0.03, 0.21), Color(0.2, 0.4, 0.3),
+			xform * Transform3D(Basis(Vector3.UP, -0.15), Vector3(-0.1, rows[1] + drawer_floor + 0.025, 0.02)))
+	notebook.can_sleep = false
+	drawers[1].contents.append(notebook)
+
+	var radio: StaticBody3D = RadioScript.new()
+	radio.setup()
+	radio.position = Vector3(0.05, 0.83, 0.02)
+	cabinet.add_child(radio)
+
+
+func _add_small_item(parent: Node3D, node_name: String, label: String, is_round: bool, size: Vector3, color: Color, xform: Transform3D) -> Pickable:
+	var item := Pickable.new()
+	item.name = node_name
+	item.display_name = label
+	item.mass = 0.3
+	item.continuous_cd = true
+	item.transform = xform
+	var mat := Build.material(color, 0.5)
+	if is_round:
+		item.add_child(Build.cylinder_mesh(size.x / 2.0, size.y, mat))
+		item.add_child(Build.cylinder_shape(size.x / 2.0, size.y))
+	else:
+		Build.add_box(item, size, Vector3.ZERO, mat)
+	parent.add_child(item)
+	return item
+
+
+# ---------------------------------------------------------------- lights
+
+func _on_switch_toggled(group_name: String, is_on: bool) -> void:
+	_lights_on[group_name] = is_on
+	for light in get_tree().get_nodes_in_group(group_name):
+		light.visible = is_on
+	_apply_ambient()
+
+
+func _apply_ambient() -> void:
+	var on_count := 0
+	for group_name: String in _lights_on:
+		if _lights_on[group_name]:
+			on_count += 1
+	_env.ambient_light_energy = 0.05 + 0.12 * on_count
 
 
 func _spawn_player() -> void:
@@ -194,6 +406,7 @@ func _spawn_player() -> void:
 	player.position = PLAYER_SPAWN
 	add_child(player)
 	player.focus_changed.connect(_on_player_focus_changed)
+	player.prompt_changed.connect(func(text: String) -> void: _prompt_label.text = text)
 	player.interacted.connect(_on_player_interacted)
 	player.remove_requested.connect(_on_player_remove_requested)
 
@@ -201,26 +414,27 @@ func _spawn_player() -> void:
 # ---------------------------------------------------------------- game stands
 
 func rebuild_games() -> void:
+	if player.held and player.held.get("kind") != null:
+		player.release_held()
 	player.clear_focus()
 	for child in _games_root.get_children():
 		_games_root.remove_child(child)
 		child.queue_free()
 
+	var channels: Array[Dictionary] = []
 	var slots := _stand_slots(library.games.size())
 	for i in library.games.size():
 		var game: Dictionary = library.games[i]
-		var stand := _make_stand(
-			"Stand%d" % i, slots[i],
-			GameCaseScript.KIND_GAME, game["name"], game["exe"], _color_for(game["name"])
-		)
+		var color := _color_for(game["name"])
+		var stand := _make_stand("Stand%d" % i, slots[i], GameCaseScript.KIND_GAME, game["name"], game["exe"], color)
 		_games_root.add_child(stand)
+		channels.append({"name": game["name"], "color": color})
+	tv.set_channels(channels)
 
 
 ## A utility stand (Add, Scan) turned to face the spawn point.
 func _build_station(node_name: String, pos: Vector3, kind: String, title: String, color: Color) -> void:
-	var to_spawn := PLAYER_SPAWN - pos
-	var yaw := atan2(to_spawn.x, to_spawn.z)
-	var t := Transform3D(Basis(Vector3.UP, yaw), pos)
+	var t := Transform3D(Basis(Vector3.UP, Build.yaw_towards(pos, PLAYER_SPAWN)), pos)
 	add_child(_make_stand(node_name, t, kind, title, "", color))
 
 
@@ -237,7 +451,7 @@ func _stand_slots(count: int) -> Array[Transform3D]:
 		x += STAND_SPACING
 
 	var z := -half_d + STAND_SPACING
-	while z <= half_d - 2.0:  # west wall faces east, east wall faces west
+	while z <= half_d - 3.0:  # west wall faces east, east wall faces west (stops short of the door)
 		slots.append(Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(-half_w, 0.0, z)))
 		slots.append(Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(half_w, 0.0, z)))
 		z += STAND_SPACING
@@ -257,26 +471,25 @@ func _make_stand(node_name: String, t: Transform3D, kind: String, title: String,
 	stand.name = node_name
 	stand.transform = t
 
-	var pedestal := StaticBody3D.new()
+	var pedestal: StaticBody3D = PedestalScript.new()
 	pedestal.name = "Pedestal"
 	pedestal.position.y = PEDESTAL_HEIGHT / 2.0
-	var cylinder_shape := CylinderShape3D.new()
-	cylinder_shape.height = PEDESTAL_HEIGHT
-	cylinder_shape.radius = PEDESTAL_RADIUS
-	var cylinder_collision := CollisionShape3D.new()
-	cylinder_collision.shape = cylinder_shape
-	pedestal.add_child(cylinder_collision)
-	var cylinder_mesh := CylinderMesh.new()
-	cylinder_mesh.height = PEDESTAL_HEIGHT
-	cylinder_mesh.top_radius = PEDESTAL_RADIUS
-	cylinder_mesh.bottom_radius = PEDESTAL_RADIUS * 1.1
-	pedestal.add_child(_make_mesh(cylinder_mesh, PEDESTAL_COLOR, 0.4))
+	pedestal.add_child(Build.cylinder_shape(PEDESTAL_RADIUS, PEDESTAL_HEIGHT))
+	var pedestal_mesh := CylinderMesh.new()
+	pedestal_mesh.height = PEDESTAL_HEIGHT
+	pedestal_mesh.top_radius = PEDESTAL_RADIUS
+	pedestal_mesh.bottom_radius = PEDESTAL_RADIUS * 1.1
+	pedestal_mesh.material = Build.material(PEDESTAL_COLOR, 0.4)
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.mesh = pedestal_mesh
+	pedestal.add_child(mesh_instance)
 	stand.add_child(pedestal)
 
-	var case_body: StaticBody3D = GameCaseScript.new()
+	var case_body: Pickable = GameCaseScript.new()
 	case_body.setup(kind, title, exe, color)
 	case_body.position.y = PEDESTAL_HEIGHT + GameCaseScript.SIZE.y / 2.0 + 0.01
 	stand.add_child(case_body)
+	pedestal.case_body = case_body
 
 	var spot := SpotLight3D.new()
 	spot.position = Vector3(0.0, 2.6, 0.9)
@@ -284,6 +497,8 @@ func _make_stand(node_name: String, t: Transform3D, kind: String, title: String,
 	spot.spot_range = 3.5
 	spot.spot_angle = 22.0
 	spot.light_energy = 1.6
+	spot.visible = _lights_on[MAIN_LIGHTS]
+	spot.add_to_group(MAIN_LIGHTS)
 	stand.add_child(spot)
 	return stand
 
@@ -312,9 +527,14 @@ func _build_hud() -> void:
 	center.add_child(crosshair)
 
 	var hint := Label.new()
-	hint.text = "WASD move   Shift sprint   Space jump   E use   X remove   Esc free mouse"
+	hint.text = (
+		"WASD move   Shift sprint   Space jump   E use / hold E pick up   LMB throw   "
+		+ "RMB use held item   F flashlight   X remove   Esc free mouse"
+	)
 	hint.position = Vector2(16, 12)
-	hint.modulate = Color(1, 1, 1, 0.7)
+	hint.modulate = Color(1, 1, 1, 0.85)
+	hint.add_theme_constant_override("outline_size", 5)
+	hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	hud.add_child(hint)
 
 	var bottom := VBoxContainer.new()
@@ -484,7 +704,8 @@ func _unlock_input() -> void:
 # ---------------------------------------------------------------- player events
 
 func _on_player_focus_changed(target: Node) -> void:
-	_prompt_label.text = target.get_prompt() if target and target.has_method("get_prompt") else ""
+	if target and target.get("kind") == GameCaseScript.KIND_GAME:
+		tv.preview(target.game_name, target.case_color)
 
 
 func _on_player_interacted(target: Node) -> void:
@@ -496,15 +717,21 @@ func _on_player_interacted(target: Node) -> void:
 		_open_scan_dialog()
 		return
 
-	var error := GameLauncher.launch(target.exe_path)
+	_launch_case(target)
+
+
+## Tap E on a case, or a case dropped into the console.
+func _launch_case(case_body: Node) -> void:
+	var error := GameLauncher.launch(case_body.exe_path)
 	if error.is_empty():
-		show_toast("Launching %s..." % target.game_name)
+		show_toast("Launching %s..." % case_body.game_name)
+		tv.now_playing(case_body.game_name, case_body.case_color)
 	else:
 		show_toast(error, true)
 
 
 func _on_player_remove_requested(target: Node) -> void:
-	if target.kind != GameCaseScript.KIND_GAME:
+	if target.get("kind") != GameCaseScript.KIND_GAME:
 		return
 	_pending_exe = target.exe_path
 	_remove_dialog.dialog_text = (
@@ -675,29 +902,3 @@ func _on_results_confirmed() -> void:
 		rebuild_games()
 	show_toast("Added %d game(s) to the room" % added)
 	_unlock_input()
-
-
-# ---------------------------------------------------------------- mesh helpers
-
-func _make_box_collision(size: Vector3) -> CollisionShape3D:
-	var shape := BoxShape3D.new()
-	shape.size = size
-	var collision := CollisionShape3D.new()
-	collision.shape = shape
-	return collision
-
-
-func _box_mesh(size: Vector3) -> BoxMesh:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	return mesh
-
-
-func _make_mesh(mesh: PrimitiveMesh, color: Color, roughness: float) -> MeshInstance3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = roughness
-	mesh.material = material
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = mesh
-	return mesh_instance

@@ -1,14 +1,15 @@
 # Game Room Launcher
 
-A walkable 3D room built in Godot 4.8 that launches the PC games installed on your machine. Each game stands on a pedestal as a 3D case: walk up, look at it, press E to play.
+A walkable 3D game room built in Godot 4.8 that launches the PC games installed on your machine. Each game stands on a pedestal as a 3D case. Walk up and press E to play, or pick the case up, carry it to the console and drop it in. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV, a radio, a chair, things to pick up and throw.
 
 ## Status
 
 - [x] Phase 1: Walkable room with physics (first-person controller, pushable crates)
 - [x] Phase 2: Game cases on pedestals, look + E to launch, in-room Add Game station, X to remove
 - [x] Phase 3: Scan stand + startup check: scan folders and the Windows installed-programs list, tick what to add
-- [ ] Phase 4: Cover art from SteamGridDB on each case
-- [ ] Phase 5: Polish: shelves/arcade cabinets, sounds, settings, Windows export
+- [x] Phase 4: Hands-on room: carry/throw, console insert, door to a lounge, drawers, light switches, flashlight, TV, radio, chair
+- [ ] Phase 5: Cover art from SteamGridDB on each case
+- [ ] Phase 6: Polish: shelves/arcade cabinets, sound effects, settings, Windows export
 
 ## Run it
 
@@ -46,10 +47,22 @@ Scan folders and ignored games are saved to `settings.json` next to `games.json`
 | Mouse | Look |
 | Shift | Sprint |
 | Space | Jump |
-| E | Play the game you're looking at / use the Add Game or Scan stand |
+| E (tap) | Use what you're looking at: play a game, open a door or drawer, flip a switch, turn the TV or radio on, sit down. Small things (crates, mug, book, remote) get picked up |
+| E (hold) | Pick up a game case |
+| E (carrying) | Drop it. At the console with a game case: insert it and play |
+| Left mouse | Throw what you're carrying |
+| Right mouse | Use what you're carrying (the TV remote changes channel) |
+| F | Flashlight |
 | X | Remove the game you're looking at from the room (it stays installed) |
-| Esc | Free the mouse |
-| Left click | Capture the mouse again |
+| Esc | Free the mouse (click to capture it again) |
+
+## The rooms
+
+The main room holds the game stands, the green Add Game and blue Scan stands, and a desk with a console and a TV in front of the spawn. The TV shows whichever game you look at, and "Now playing" when one launches. Carry a game case to the console and press E, or just throw it in: it slides into the slot, the game launches, and the case floats back to its pedestal. A case left lying around can be called back by pressing E on its empty pedestal.
+
+A door in the east wall leads to the lounge: a cabinet with three drawers that slide out (the TV remote is in the top one, things inside ride along), a radio on top that plays a chiptune loop generated in code, a chair you can sit in, a side table with a mug and a book, and a pile of crates. Each room has its own light switch by the door. With the lights off the flashlight is how you find your way.
+
+Everything is built in code from boxes and cylinders, no imported models, textures or audio files.
 
 ## How launching works
 
@@ -63,16 +76,18 @@ Headless smoke test. It uses its own temporary library and never touches your re
 godot --headless --path . --script res://tests/smoke_test.gd
 ```
 
-It checks the room builds, the player lands on the floor, one case is created per game, looking at a case focuses it and shows the right prompt, the library and settings save and reload, duplicates are rejected, name guessing works, and launching a missing exe reports an error. For the scanner it builds fake install folders (Unity-style, Unreal-style with a Shipping exe and CrashReportClient, a repack with `_CommonRedist`, an empty folder) and checks the right exe is picked for each, parses sample registry output, and drives the checklist: ticked games are added, unticked ones are ignored on the next scan. Exit code 0 means it passed.
+It checks the room builds, the player lands on the floor, one case is created per game, looking at a case focuses it and shows the right prompt, the library and settings save and reload, duplicates are rejected, name guessing works, and launching a missing exe reports an error. It also plays the room like a person would: focuses a case and checks the HUD prompt and TV preview, taps E to launch, holds a case and checks it floats at the carry point, inserts it into the console and checks it launches and returns to its pedestal, calls a dropped case back from its pedestal, picks up and throws the mug, opens and closes the door, opens a drawer and checks the remote rides out with it, flips the light switch, sits in the chair at the right eye height, turns the radio on and off, and flips TV channels with the remote. For the scanner it builds fake install folders (Unity-style, Unreal-style with a Shipping exe and CrashReportClient, a repack with `_CommonRedist`, an empty folder) and checks the right exe is picked for each, parses sample registry output, and drives the checklist: ticked games are added, unticked ones are ignored on the next scan. Exit code 0 means it passed.
 
 ## Structure
 
 ```
 project.godot          Engine config
 scenes/main.tscn       Entry scene (just a root node with main.gd)
-scripts/main.gd        Room, lights, pedestals, HUD, dialogs, scan flow, input bindings
-scripts/player.gd      First-person controller + look-at focus ray
-scripts/game_case.gd   The game case on a pedestal (title, highlight, prompt)
+scripts/main.gd        Rooms, lounge, lights, pedestals, HUD, dialogs, scan flow, input bindings
+scripts/player.gd      First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
+scripts/build.gd       Geometry helpers (box/cylinder meshes and shapes, materials)
+scripts/game_case.gd   The game case on a pedestal (title, highlight, prompt), a Pickable
+scripts/props/         pickable, pedestal, door, drawer, light_switch, tv, tv_remote, radio, chair, console
 scripts/game_library.gd  games.json load/save/add/remove + name guessing
 scripts/game_launcher.gd Starts an exe in its own folder
 scripts/game_scanner.gd  Finds games in scan folders and the Windows registry

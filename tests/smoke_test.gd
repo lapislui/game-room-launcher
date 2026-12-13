@@ -1,37 +1,46 @@
 extends SceneTree
 ## Headless smoke test. Run from the project folder:
 ##   godot --headless --path . --script res://tests/smoke_test.gd
-## Uses its own library file, never your real games.json.
+## Uses its own library and settings files, never your real ones.
+## Builds the room, then plays it like a person would: looks at things,
+## picks them up, throws them, opens doors and drawers, flips switches,
+## sits down, inserts a game into the console.
 
 const TEST_LIBRARY := "user://test_games.json"
 const TEST_LIBRARY_2 := "user://test_games_roundtrip.json"
 const TEST_SETTINGS := "user://test_settings.json"
 const TEST_SETTINGS_2 := "user://test_settings_roundtrip.json"
 const SCAN_ROOT := "user://scan_test"
-const AIM_AT_FRAME := 120
-const CHECK_AT_FRAME := 180
 
-var _frames := 0
 var _main: Node3D
+var _player: CharacterBody3D
 var _failures: Array[String] = []
 
 
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	_write_test_library()
 	_main = load("res://scenes/main.tscn").instantiate()
 	_main.library_path = TEST_LIBRARY
 	_main.settings_path = TEST_SETTINGS
 	root.add_child(_main)
+	_player = _main.get_node("Player")
+	await _frames(90)
 
-
-func _process(_delta: float) -> bool:
-	_frames += 1
-	if _frames == AIM_AT_FRAME:
-		_aim_player_at_first_case()
-	if _frames < CHECK_AT_FRAME:
-		return false
 	_check_room()
-	_check_focus()
+	await _check_focus_and_tap()
+	await _check_carry_and_console()
+	await _check_pedestal_return()
+	await _check_throw()
+	await _check_door()
+	await _check_drawer()
+	_check_lights_and_flashlight()
+	_check_chair()
+	_check_radio_and_remote()
+
 	_check_library_roundtrip()
 	_check_launcher()
 	_check_settings_roundtrip()
@@ -39,7 +48,15 @@ func _process(_delta: float) -> bool:
 	_check_registry_parse()
 	_check_scan_results_flow()
 	_finish()
-	return true
+
+
+func _frames(count: int) -> void:
+	for i in count:
+		await physics_frame
+
+
+func _seconds(duration: float) -> void:
+	await create_timer(duration).timeout
 
 
 func _write_test_library() -> void:
@@ -52,71 +69,248 @@ func _write_test_library() -> void:
 	file.close()
 
 
-func _first_case() -> StaticBody3D:
-	return _main.get_node_or_null("Games/Stand0/Case") as StaticBody3D
+func _first_case() -> RigidBody3D:
+	return _main.get_node_or_null("Games/Stand0/Case") as RigidBody3D
 
 
-# Stand the player 1.8 m in front of the first case, looking straight at it.
-func _aim_player_at_first_case() -> void:
-	var case_body := _first_case()
-	var player := _main.get_node("Player") as CharacterBody3D
-	if case_body == null:
-		return
-	var front := case_body.global_transform.basis.z.normalized()
-	var target := case_body.global_position
-	var feet := target + front * 1.8
+## Stands the player `distance` m away from `target` along the flat direction
+## `from_dir`, looking straight at it.
+func _aim_at(target: Vector3, from_dir: Vector3, distance: float) -> void:
+	_player.stand_up()
+	var flat := Vector3(from_dir.x, 0.0, from_dir.z).normalized()
+	var feet := target + flat * distance
 	feet.y = 0.05
-	player.global_position = feet
-	player.velocity = Vector3.ZERO
-	var to_case := target - feet
-	player.rotation.y = atan2(-to_case.x, -to_case.z)
+	_player.global_position = feet
+	_player.velocity = Vector3.ZERO
+	var to_target := target - feet
+	_player.rotation.y = atan2(-to_target.x, -to_target.z)
 	var eye := feet + Vector3.UP * 1.6
-	var flat := Vector2(target.x - eye.x, target.z - eye.z).length()
-	player.get_node("Head").rotation.x = atan2(target.y - eye.y, flat)
+	var horizontal := Vector2(target.x - eye.x, target.z - eye.z).length()
+	_player.get_node("Head").rotation.x = atan2(target.y - eye.y, horizontal)
+	if _player.held:  # teleporting: bring what we carry along, or it counts as snagged
+		_player.held.global_position = _player.hold_point()
 
 
 func _check_room() -> void:
-	var player := _main.get_node_or_null("Player") as CharacterBody3D
-	if player == null:
-		_fail("Player node missing")
-	elif not player.is_on_floor():
-		_fail("Player is not standing on the floor (y=%.3f)" % player.position.y)
-
-	for node_name in ["Floor", "Ceiling", "WallNorth", "WallSouth", "WallWest", "WallEast",
-			"AddStation", "ScanStation"]:
+	if not _player.is_on_floor():
+		_fail("Player is not standing on the floor (y=%.3f)" % _player.position.y)
+	for node_name in ["Floor", "Ceiling", "WallNorth", "WallSouth", "WallWest", "WallEast", "WallEastSouth",
+			"DoorLintel", "DoorHinge/DoorPanel", "AddStation", "ScanStation", "Desk", "Console", "TV",
+			"MainSwitch", "LoungeSwitch", "Lounge/Cabinet/Radio", "Lounge/Chair", "Lounge/TVRemote"]:
 		if _main.get_node_or_null(node_name) == null:
 			_fail("%s missing" % node_name)
 
 	var stands := _main.get_node("Games").get_child_count()
 	if stands != 2:
 		_fail("Expected 2 game stands, found %d" % stands)
-
 	var case_body := _first_case()
 	if case_body == null:
 		_fail("Stand0/Case missing")
 	elif case_body.game_name != "Test Game One":
 		_fail("Stand0 shows '%s', expected 'Test Game One'" % case_body.game_name)
+	elif not case_body.freeze:
+		_fail("Game cases should sit frozen on their pedestals")
 
 	for i in 4:
-		var crate := _main.get_node_or_null("Crate%d" % i) as RigidBody3D
+		var crate := _main.get_node_or_null("Lounge/Crate%d" % i) as RigidBody3D
 		if crate == null:
 			_fail("Crate%d missing" % i)
-		elif crate.position.y < 0.0:
+		elif crate.global_position.y < 0.0:
 			_fail("Crate%d fell through the floor" % i)
 
-	for action in ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint",
-			"toggle_mouse", "interact", "remove_game"]:
+	for action in ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "toggle_mouse",
+			"interact", "remove_game", "flashlight", "throw", "use_held"]:
 		if not InputMap.has_action(action):
 			_fail("Input action '%s' missing" % action)
 
 
-func _check_focus() -> void:
-	var player := _main.get_node("Player")
-	if player.focused != _first_case():
-		_fail("Looking at the first case did not focus it (focused=%s)" % str(player.focused))
+func _check_focus_and_tap() -> void:
+	var case_body := _first_case()
+	_aim_at(case_body.global_position, case_body.global_basis.z, 1.8)
+	await _frames(10)
+	if _player.focused != case_body:
+		_fail("Looking at the first case did not focus it (focused=%s)" % str(_player.focused))
+		return
 	var prompt: String = _main._prompt_label.text
-	if not prompt.contains("Test Game One"):
-		_fail("HUD prompt is '%s', expected it to name Test Game One" % prompt)
+	if not prompt.contains("Play Test Game One") or not prompt.contains("Hold E"):
+		_fail("HUD prompt is '%s', expected play + hold hints" % prompt)
+	if _main.tv.current_title != "Test Game One":
+		_fail("TV should preview the focused game, shows '%s'" % _main.tv.current_title)
+
+	_player._tap(case_body)  # tap E
+	if not String(_main._toast_label.text).begins_with("File not found"):
+		_fail("Tapping E on a case should try to launch it, toast says '%s'" % _main._toast_label.text)
+
+
+func _check_carry_and_console() -> void:
+	var case_body := _first_case()
+	_player.pick_up(case_body)
+	await _frames(40)
+	if _player.held != case_body or case_body.freeze:
+		_fail("Hold E did not pick up the case")
+		return
+	var hold_point: Vector3 = _player.hold_point()
+	if case_body.global_position.distance_to(hold_point) > 0.35:
+		_fail("Carried case is %.2f m from the hold point" % case_body.global_position.distance_to(hold_point))
+
+	var console: Node3D = _main.console
+	_aim_at(console.global_position + Vector3(0, 0.06, 0), console.global_basis.z, 1.1)
+	await _frames(30)
+	if _player.focused != console:
+		_fail("Looking at the console while carrying did not focus it (focused=%s)" % str(_player.focused))
+		return
+	if not _player.current_prompt().contains("Insert Test Game One"):
+		_fail("Prompt at the console is '%s'" % _player.current_prompt())
+	_main._toast_label.text = ""
+	_player._on_interact_pressed()  # E
+	_player._on_interact_released()
+	if _player.held != null:
+		_fail("Inserting should take the case out of the player's hands")
+	await _seconds(0.9)
+	if not String(_main._toast_label.text).begins_with("File not found"):
+		_fail("Inserting a case should launch it, toast says '%s'" % _main._toast_label.text)
+	await _seconds(2.4)
+	if not case_body.is_home() or not case_body.freeze:
+		_fail("Case did not float back to its pedestal after launching")
+
+
+func _check_pedestal_return() -> void:
+	var case_body := _first_case()
+	var pedestal := case_body.get_parent().get_node("Pedestal")
+	_aim_at(case_body.global_position, case_body.global_basis.z, 1.4)
+	await _frames(5)
+	_player.pick_up(case_body)
+	await _frames(20)
+	_player.drop_held()
+	_player.global_position = Vector3(0, 0.05, 4.0)
+	await _frames(60)
+	if case_body.is_home():
+		_fail("Dropped case should not be on its pedestal")
+	if String(pedestal.get_prompt()).is_empty():
+		_fail("Empty pedestal should offer to bring its case back")
+	pedestal.use(_player)
+	await _seconds(0.9)
+	if not case_body.is_home():
+		_fail("Pedestal E did not bring the case back")
+	if not String(pedestal.get_prompt()).is_empty():
+		_fail("Pedestal with its case home should have no prompt")
+
+
+func _check_throw() -> void:
+	var mug: RigidBody3D = _main.get_node("Lounge/Mug")
+	_aim_at(mug.global_position, Vector3(-1, 0, 0), 1.3)
+	await _frames(10)
+	if _player.focused != mug:
+		_fail("Looking at the mug did not focus it (focused=%s)" % str(_player.focused))
+	_player._on_interact_pressed()  # a tap picks up small things
+	_player._on_interact_released()
+	await _frames(30)
+	if _player.held != mug:
+		_fail("Tap E did not pick up the mug")
+		return
+	_player.get_node("Head").rotation.x = 0.15  # look up a little, like you would to throw
+	await _frames(20)
+	_player.throw_held()
+	await _frames(2)
+	if mug.linear_velocity.length() < 5.0:
+		_fail("Thrown mug is only moving at %.1f m/s" % mug.linear_velocity.length())
+	await _frames(120)
+	if mug.global_position.y < -1.0:
+		_fail("Thrown mug fell out of the world")
+
+
+func _check_door() -> void:
+	var door := _main.get_node("DoorHinge/DoorPanel")
+	var hinge: Node3D = door.get_parent()
+	door.use(_player)
+	await _seconds(0.8)
+	if absf(hinge.rotation.y - door.OPEN_ANGLE) > 0.05:
+		_fail("Door did not swing open (hinge at %.2f rad)" % hinge.rotation.y)
+	if door.get_prompt() != "[E]  Close door":
+		_fail("Open door prompt is '%s'" % door.get_prompt())
+	door.use(_player)
+	await _seconds(0.8)
+	if absf(hinge.rotation.y) > 0.05:
+		_fail("Door did not swing shut")
+
+
+func _check_drawer() -> void:
+	var drawer: AnimatableBody3D = _main.get_node("Lounge/Cabinet/Drawer0")
+	var remote: RigidBody3D = _main.get_node("Lounge/TVRemote")
+	var remote_before := remote.global_position
+	var closed_z := drawer.position.z
+	drawer.use(_player)
+	await _seconds(0.7)
+	if absf(drawer.position.z - closed_z - drawer.SLIDE) > 0.01:
+		_fail("Drawer did not slide open")
+	var moved := remote.global_position - remote_before
+	var drawer_dir: Vector3 = drawer.global_basis.z.normalized()
+	if moved.dot(drawer_dir) < 0.15:
+		_fail("Remote did not ride out with the drawer (moved %.2f m along it)" % moved.dot(drawer_dir))
+	if remote.global_position.y < 0.3:
+		_fail("Remote fell out of the drawer")
+
+
+func _check_lights_and_flashlight() -> void:
+	var light_switch := _main.get_node("MainSwitch")
+	var energy_before: float = _main._env.ambient_light_energy
+	light_switch.use(_player)
+	for light in _main.get_tree().get_nodes_in_group("main_lights"):
+		if light.visible:
+			_fail("Main room light still on after flipping the switch")
+			break
+	if _main._env.ambient_light_energy >= energy_before:
+		_fail("Room should get darker with the lights off")
+	for light in _main.get_tree().get_nodes_in_group("lounge_lights"):
+		if not light.visible:
+			_fail("Main switch turned off a lounge light")
+	light_switch.use(_player)
+
+	_player.toggle_flashlight()
+	if not _player.flashlight.visible:
+		_fail("F did not turn the flashlight on")
+	_player.toggle_flashlight()
+
+
+func _check_chair() -> void:
+	var chair := _main.get_node("Lounge/Chair")
+	chair.use(_player)
+	if _player.seated_on != chair:
+		_fail("E on the chair did not sit down")
+		return
+	var eye_y: float = _player.camera.global_position.y
+	if absf(eye_y - 1.15) > 0.05:
+		_fail("Seated eye height is %.2f, expected 1.15" % eye_y)
+	if _player.current_prompt() != "[E]  Stand up":
+		_fail("Seated prompt is '%s'" % _player.current_prompt())
+	_player._on_interact_pressed()
+	if _player.seated_on != null or _player._body_shape.disabled:
+		_fail("E did not stand back up")
+
+
+func _check_radio_and_remote() -> void:
+	var radio := _main.get_node("Lounge/Cabinet/Radio")
+	var started := Time.get_ticks_msec()
+	radio.use(_player)
+	var took := Time.get_ticks_msec() - started
+	if radio.player.stream == null or not radio.player.playing:
+		_fail("Radio did not start playing")
+	if took > 1500:
+		_fail("Generating the radio music took %d ms" % took)
+	var wav: AudioStreamWAV = radio.player.stream
+	if wav.data.size() < 22050 * 2 * 5:
+		_fail("Radio loop is shorter than 5 seconds")
+	radio.use(_player)
+	if radio.player.playing:
+		_fail("Radio did not stop")
+
+	var remote := _main.get_node("Lounge/TVRemote")
+	remote.use_held(_player)
+	if _main.tv.current_title != "Test Game One":
+		_fail("Remote channel 1 shows '%s', expected the first game" % _main.tv.current_title)
+	remote.use_held(_player)
+	if _main.tv.current_title != "Test Game Two":
+		_fail("Remote channel 2 shows '%s', expected the second game" % _main.tv.current_title)
 
 
 func _check_library_roundtrip() -> void:
@@ -286,6 +480,17 @@ func _check_scan_results_flow() -> void:
 		_fail("Room should have exactly one new stand after adding one game")
 
 
+func _remove_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		_remove_dir(path.path_join(sub))
+	for file in dir.get_files():
+		DirAccess.remove_absolute(path.path_join(file))
+	DirAccess.remove_absolute(path)
+
+
 func _fail(message: String) -> void:
 	_failures.append(message)
 
@@ -301,14 +506,3 @@ func _finish() -> void:
 	for f in _failures:
 		printerr("FAIL: ", f)
 	quit(1)
-
-
-func _remove_dir(path: String) -> void:
-	var dir := DirAccess.open(path)
-	if dir == null:
-		return
-	for sub in dir.get_directories():
-		_remove_dir(path.path_join(sub))
-	for file in dir.get_files():
-		DirAccess.remove_absolute(path.path_join(file))
-	DirAccess.remove_absolute(path)

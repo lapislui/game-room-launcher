@@ -1,8 +1,10 @@
-extends StaticBody3D
-## A game case standing on a pedestal. The player looks at it and presses E.
-## kind "game" launches exe_path, "add" opens the Add Game file picker,
-## "scan" opens the Scan for games window.
-## Its front (the +Z face) carries the title until cover art arrives in Phase 4.
+extends Pickable
+## A game case standing on a pedestal.
+##   kind "game": tap E launches it, hold E picks it up (carry it to the console
+##                or throw it in), X removes it from the room.
+##   kind "add":  tap E opens the Add Game file picker.
+##   kind "scan": tap E opens the Scan for games window.
+## Its front (the +Z face) carries the title until cover art arrives.
 
 const KIND_GAME := "game"
 const KIND_ADD := "add"
@@ -18,6 +20,7 @@ const AVG_GLYPH_WIDTH := 0.6  # average glyph width as a fraction of font size
 var kind := KIND_GAME
 var game_name := ""
 var exe_path := ""
+var case_color := Color.WHITE
 
 var _material: StandardMaterial3D
 
@@ -26,27 +29,20 @@ var _material: StandardMaterial3D
 func setup(case_kind: String, title: String, path: String, color: Color) -> void:
 	kind = case_kind
 	game_name = title
+	display_name = title
 	exe_path = path
+	case_color = color
 	name = "Case"
-	add_to_group("interactable")
+	freeze = true  # sits still on its pedestal until picked up
+	mass = 0.6
+	continuous_cd = true
 
-	var shape := BoxShape3D.new()
-	shape.size = SIZE
-	var collision := CollisionShape3D.new()
-	collision.shape = shape
-	add_child(collision)
+	add_child(Build.box_shape(SIZE))
 
-	_material = StandardMaterial3D.new()
-	_material.albedo_color = color
-	_material.roughness = 0.35
+	_material = Build.material(color, 0.35)
 	_material.emission = color
 	_material.emission_energy_multiplier = 0.7
-	var mesh := BoxMesh.new()
-	mesh.size = SIZE
-	mesh.material = _material
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = mesh
-	add_child(mesh_instance)
+	add_child(Build.box_mesh(SIZE, _material))
 
 	var label := Label3D.new()
 	label.name = "Title"
@@ -60,6 +56,10 @@ func setup(case_kind: String, title: String, path: String, color: Color) -> void
 	label.double_sided = false
 	label.position = Vector3(0.0, 0.0, SIZE.z / 2.0 + 0.003)
 	add_child(label)
+
+
+func can_pick_up() -> bool:
+	return kind == KIND_GAME
 
 
 # Shrink the font until the longest word fits on one line, so titles wrap
@@ -82,4 +82,4 @@ func get_prompt() -> String:
 		return "[E]  Add a game"
 	if kind == KIND_SCAN:
 		return "[E]  Scan for installed games"
-	return "[E]  Play %s        [X]  Remove from room" % game_name
+	return "[E]  Play %s      [Hold E]  Pick up      [X]  Remove" % game_name

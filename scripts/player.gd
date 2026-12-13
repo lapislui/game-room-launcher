@@ -1,9 +1,16 @@
 extends CharacterBody3D
-## First-person controller: mouse look, WASD, sprint, jump, pushes loose
-## physics objects, and tells main.gd which interactable it is looking at.
+## First-person controller and everything the player does with their hands.
+##   Tap E        use what you're looking at (launch, open, switch, sit...)
+##   Hold E       pick up a game case
+##   E (carrying) drop it, or insert a game case when looking at the console
+##   LMB          throw what you carry
+##   RMB          use what you carry (e.g. the TV remote)
+##   F            flashlight
 ## The node's origin sits at the player's feet.
 
 signal focus_changed(target: Node)
+signal prompt_changed(text: String)
+## Tap E on a game case or an Add/Scan stand: main.gd handles those.
 signal interacted(target: Node)
 signal remove_requested(target: Node)
 
@@ -19,24 +26,42 @@ const BODY_RADIUS := 0.35
 const MAX_PITCH_DEG := 85.0
 const INTERACT_DISTANCE := 3.0
 
+const HOLD_TO_PICK_UP := 0.35  # seconds E must be held to pick up a game case
+const HOLD_OFFSET := Vector3(0.0, -0.32, -1.15)  # where carried things float, in camera space: low and ahead
+const CARRY_STIFFNESS := 14.0
+const CARRY_MAX_SPEED := 12.0
+const CARRY_BREAK_DISTANCE := 2.5  # snagged on something this far away: let go
+const THROW_SPEED := 9.0
+
 ## Set by main.gd while a dialog is open: no looking, moving or interacting.
 var input_locked := false
 var focused: Node = null
+var held: Pickable = null
+var seated_on: Node = null
+var flashlight_on := false
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var head: Node3D
 var camera: Camera3D
+var flashlight: SpotLight3D
 var _ray: RayCast3D
+var _body_shape: CollisionShape3D
+
+var _e_down := false
+var _e_down_time := 0.0
+var _e_consumed := false
+var _e_target: Node = null
+var _last_prompt := ""
 
 
 func _ready() -> void:
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = BODY_RADIUS
 	capsule.height = BODY_HEIGHT
-	var collision := CollisionShape3D.new()
-	collision.shape = capsule
-	collision.position.y = BODY_HEIGHT / 2.0
-	add_child(collision)
+	_body_shape = CollisionShape3D.new()
+	_body_shape.shape = capsule
+	_body_shape.position.y = BODY_HEIGHT / 2.0
+	add_child(_body_shape)
 
 	head = Node3D.new()
 	head.name = "Head"
@@ -49,15 +74,29 @@ func _ready() -> void:
 	camera.current = true
 	head.add_child(camera)
 
-	# Walls and crates block the ray, so you can't use a game through a wall.
+	# Walls and crates block the ray, so you can't use things through a wall.
 	_ray = RayCast3D.new()
 	_ray.name = "InteractRay"
 	_ray.target_position = Vector3(0.0, 0.0, -INTERACT_DISTANCE)
 	_ray.add_exception(self)
 	camera.add_child(_ray)
 
+	flashlight = SpotLight3D.new()
+	flashlight.name = "Flashlight"
+	flashlight.position = Vector3(0.2, -0.15, 0.0)
+	flashlight.spot_range = 16.0
+	flashlight.spot_angle = 24.0
+	flashlight.spot_attenuation = 0.8
+	flashlight.light_energy = 3.0
+	flashlight.light_color = Color(1.0, 0.95, 0.85)
+	flashlight.shadow_enabled = true
+	flashlight.visible = false
+	camera.add_child(flashlight)
+
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+
+# ---------------------------------------------------------------- input
 
 func _unhandled_input(event: InputEvent) -> void:
 	if input_locked:
@@ -81,16 +120,169 @@ func _unhandled_input(event: InputEvent) -> void:
 	if click and click.pressed and not captured:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		return
-
-	if focused == null or not captured:
+	if not captured:
 		return
-	if event.is_action_pressed("interact"):
-		interacted.emit(focused)
-	elif event.is_action_pressed("remove_game"):
+
+	if event.is_action_pressed("flashlight"):
+		toggle_flashlight()
+	elif event.is_action_pressed("throw") and held:
+		throw_held()
+	elif event.is_action_pressed("use_held") and held and held.has_method("use_held"):
+		held.use_held(self)
+	elif event.is_action_pressed("interact"):
+		_on_interact_pressed()
+	elif event.is_action_released("interact"):
+		_on_interact_released()
+	elif event.is_action_pressed("remove_game") and focused and held == null:
 		remove_requested.emit(focused)
 
 
+func _on_interact_pressed() -> void:
+	_e_down = true
+	_e_down_time = 0.0
+	_e_consumed = false
+	_e_target = focused
+
+	if seated_on:
+		stand_up()
+		_e_consumed = true
+	elif held:
+		if focused and focused.is_in_group("console") and held.get("kind") == "game":
+			var case_body := held
+			_release_held()
+			focused.insert(case_body)
+		else:
+			drop_held()
+		_e_consumed = true
+	elif _e_target is Pickable and _e_target.can_pick_up() and not _has_tap_action(_e_target):
+		pick_up(_e_target)  # crates, mugs...: a tap is enough
+		_e_consumed = true
+
+
+func _on_interact_released() -> void:
+	if _e_down and not _e_consumed and is_instance_valid(_e_target) and _e_target == focused:
+		_tap(_e_target)
+	_e_down = false
+	_e_consumed = true
+
+
+func _tap(target: Node) -> void:
+	if target.has_method("use"):
+		target.use(self)
+	elif "kind" in target:
+		interacted.emit(target)  # game case or Add/Scan stand
+
+
+# Things whose tap does something other than picking up (game cases launch).
+func _has_tap_action(target: Node) -> bool:
+	return target.has_method("use") or "kind" in target
+
+
+# ---------------------------------------------------------------- carrying
+
+func pick_up(body: Pickable) -> void:
+	if held or body == null or not body.can_pick_up():
+		return
+	held = body
+	body.on_picked_up(self)
+	_ray.add_exception(body)
+	if body.has_method("set_focused"):
+		body.set_focused(false)
+
+
+func drop_held() -> void:
+	var body := held
+	_release_held()
+	if body:
+		body.linear_velocity = body.linear_velocity.limit_length(3.0)
+
+
+func throw_held() -> void:
+	var body := held
+	_release_held()
+	if body:
+		body.linear_velocity = -camera.global_basis.z * THROW_SPEED + velocity * 0.5
+
+
+## Let go without any push. main.gd calls this before rebuilding the room.
+func release_held() -> void:
+	_release_held()
+
+
+func _release_held() -> void:
+	if held == null:
+		return
+	var body := held
+	held = null
+	if is_instance_valid(body):
+		body.on_released(self)
+		_ray.remove_exception(body)
+
+
+func _carry(_delta: float) -> void:
+	if held == null:
+		return
+	if not is_instance_valid(held) or held.is_queued_for_deletion():
+		held = null
+		return
+	var to_target := hold_point() - held.global_position
+	if to_target.length() > CARRY_BREAK_DISTANCE:
+		drop_held()
+		return
+	held.linear_velocity = (to_target * CARRY_STIFFNESS).limit_length(CARRY_MAX_SPEED)
+	held.angular_velocity *= 0.85
+
+
+## World position carried things are pulled towards.
+func hold_point() -> Vector3:
+	return camera.global_transform * HOLD_OFFSET
+
+
+# ---------------------------------------------------------------- sitting, flashlight
+
+func sit(chair: Node) -> void:
+	if held:
+		drop_held()
+	seated_on = chair
+	_body_shape.disabled = true
+	velocity = Vector3.ZERO
+	global_position = chair.get_seat_feet()
+	rotation.y = chair.get_seat_yaw()
+	head.rotation.x = 0.0
+
+
+func stand_up() -> void:
+	if seated_on == null:
+		return
+	global_position = seated_on.get_stand_point()
+	seated_on = null
+	_body_shape.disabled = false
+
+
+func toggle_flashlight() -> void:
+	flashlight_on = not flashlight_on
+	flashlight.visible = flashlight_on
+
+
+# ---------------------------------------------------------------- per frame
+
 func _physics_process(delta: float) -> void:
+	if seated_on == null:
+		_move(delta)
+	_carry(delta)
+
+	if _e_down and not _e_consumed:
+		_e_down_time += delta
+		if _e_down_time >= HOLD_TO_PICK_UP and _e_target is Pickable and is_instance_valid(_e_target) \
+				and _e_target.can_pick_up() and _e_target == focused:
+			pick_up(_e_target)
+			_e_consumed = true
+
+	_update_focus()
+	_update_prompt()
+
+
+func _move(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	elif not input_locked and Input.is_action_just_pressed("jump"):
@@ -107,7 +299,6 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_push_rigid_bodies()
-	_update_focus()
 
 
 ## Drop the current focus, e.g. before main.gd rebuilds the game cases.
@@ -126,7 +317,8 @@ func _update_focus() -> void:
 	var hit: Node = null
 	if _ray.is_colliding():
 		var collider := _ray.get_collider() as Node
-		if collider and collider.is_in_group("interactable") and not collider.is_queued_for_deletion():
+		if collider and collider.is_in_group("interactable") and not collider.is_queued_for_deletion() \
+				and collider != held and _has_prompt(collider):
 			hit = collider
 
 	if hit == focused:
@@ -139,11 +331,35 @@ func _update_focus() -> void:
 	focus_changed.emit(focused)
 
 
+func _has_prompt(target: Node) -> bool:
+	return target.is_in_group("console") or not String(target.get_prompt()).is_empty()
+
+
+func current_prompt() -> String:
+	if seated_on:
+		return "[E]  Stand up"
+	if held:
+		if focused and focused.is_in_group("console") and held.get("kind") == "game":
+			return "[E]  Insert %s" % held.display_name
+		var extra := held.get_held_prompt()
+		return (extra + "      " if not extra.is_empty() else "") + "[E]  Drop      [LMB]  Throw"
+	if focused:
+		return focused.get_prompt()
+	return ""
+
+
+func _update_prompt() -> void:
+	var text := current_prompt()
+	if text != _last_prompt:
+		_last_prompt = text
+		prompt_changed.emit(text)
+
+
 func _push_rigid_bodies() -> void:
 	for i in get_slide_collision_count():
 		var collision := get_slide_collision(i)
 		var body := collision.get_collider() as RigidBody3D
-		if body == null:
+		if body == null or body == held:
 			continue
 		var push := -collision.get_normal()
 		push.y = 0.0  # never launch a crate upward by standing on it
