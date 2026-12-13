@@ -17,7 +17,7 @@ func setup(width := 1.18, height := 2.15) -> void:
 	size = Vector3(0.06, height, width)
 	sync_to_physics = true
 	position = Vector3(0.0, size.y / 2.0, size.z / 2.0)
-	var wood := Build.material(Color(0.2, 0.2, 0.24), 0.6)
+	var wood := Materials.surface("black_wood")
 	Build.add_box(self, size, Vector3.ZERO, wood)
 	var metal := Build.material(Color(0.8, 0.8, 0.82), 0.3, 0.8)
 	for side in [-1.0, 1.0]:

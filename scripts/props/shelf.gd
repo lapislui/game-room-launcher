@@ -30,7 +30,7 @@ var cases: Array[Pickable] = []
 func setup(shelf_layout: String, shelf_width: float, color: Color) -> void:
 	layout = shelf_layout
 	width = shelf_width
-	var wood := Build.material(color, 0.6)
+	var wood := Materials.surface("shelf_wood", color)
 	if layout == LEDGE:
 		Build.add_box(self, Vector3(width, 0.025, LEDGE_DEPTH), Vector3(0, -0.0125, 0), wood)
 		Build.add_box(self, Vector3(width, 0.035, 0.012), Vector3(0, 0.005, LEDGE_DEPTH / 2.0 - 0.006), wood)  # front lip

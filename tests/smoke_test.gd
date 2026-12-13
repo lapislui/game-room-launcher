@@ -181,7 +181,7 @@ func _check_room() -> void:
 	for node_name in ["GameRoom/Floor", "GameRoom/Ceiling", "GameRoom/WallNorth", "GameRoom/WallEast",
 			"GameRoom/WallEastSouth", "GameRoom/DoorLintel", "GameRoom/DoorHinge/DoorPanel", "GameRoom/TV",
 			"GameRoom/Console", "GameRoom/MediaStand", "GameRoom/NeonSign", "GameRoom/PCMonitor", "GameRoom/PCDesk",
-			"GameRoom/Arcade", "GameRoom/GamingChair", "GameRoom/BeanBag", "GameRoom/MainSwitch", "GameRoom/Gamepad",
+			"GameRoom/Arcade", "GameRoom/Sofa", "GameRoom/CoffeeTable", "GameRoom/RubberDuck", "GameRoom/DeskChair", "GameRoom/BeanBag", "Bedroom/CeilingFan", "GameRoom/MainSwitch", "GameRoom/Gamepad",
 			"GameRoom/LedStrip0", "Bedroom/Bed", "Bedroom/Radio", "Bedroom/TVRemote", "Bedroom/Dresser/Drawer2",
 			"Bedroom/Nightstand/Drawer0", "Bedroom/BedroomSwitch", "Bedroom/Window", "Bedroom/Mug"]:
 		if _main.get_node_or_null(node_name) == null:
@@ -406,7 +406,7 @@ func _check_lights_and_flashlight() -> void:
 
 ## Every seat puts your eyes at its own height, and E stands you up again.
 func _check_seats() -> void:
-	var seats := {"GameRoom/GamingChair": 1.15, "GameRoom/BeanBag": 0.78, "Bedroom/Bed": 1.05}
+	var seats := {"GameRoom/Sofa": 1.02, "GameRoom/DeskChair": 1.15, "GameRoom/BeanBag": 0.78, "Bedroom/Bed": 1.05}
 	for path: String in seats:
 		var seat := _main.get_node(path)
 		seat.use(_player)

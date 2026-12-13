@@ -1,13 +1,14 @@
 extends StaticBody3D
-## Something to sit on: a gaming chair, a bean bag or the bed. E sits you down
+## Something to sit on: a gaming chair, a bean bag, the sofa or the bed. E sits you down
 ## facing its front (+Z); E again stands you up. Each style has its own
 ## seated eye height (sinking into a bean bag puts you low).
 
 const GAMING := "gaming"
 const BEANBAG := "beanbag"
 const BED := "bed"
+const SOFA := "sofa"
 
-const EYE_HEIGHTS := {GAMING: 1.15, BEANBAG: 0.78, BED: 1.05}
+const EYE_HEIGHTS := {GAMING: 1.15, BEANBAG: 0.78, BED: 1.05, SOFA: 1.02}
 
 var style := GAMING
 
@@ -22,11 +23,20 @@ func setup(seat_style: String, accent: Color) -> void:
 			_build_beanbag(accent)
 		BED:
 			_build_bed(accent)
+		SOFA:
+			_build_sofa()
+
+
+## Poly Haven's sofa_02 (CC0): the model for looks, boxes for the seat and back.
+func _build_sofa() -> void:
+	add_child(Materials.model("sofa_02"))
+	add_child(Build.box_shape(Vector3(1.8, 0.45, 0.78), Vector3(0, 0.225, -0.1)))
+	add_child(Build.box_shape(Vector3(1.8, 0.75, 0.2), Vector3(0, 0.375, -0.42)))
 
 
 func _build_gaming_chair(accent: Color) -> void:
-	var black := Build.material(Color(0.07, 0.07, 0.08), 0.5)
-	var trim := Build.material(accent, 0.4)
+	var black := Materials.surface("leather")
+	var trim := Materials.surface("leather", accent)
 	var chrome := Build.material(Color(0.6, 0.6, 0.65), 0.25, 0.9)
 	Build.add_box(self, Vector3(0.52, 0.1, 0.5), Vector3(0, 0.5, 0), black, false)  # seat
 	Build.add_box(self, Vector3(0.4, 0.02, 0.4), Vector3(0, 0.56, 0.02), trim, false)
@@ -47,7 +57,7 @@ func _build_gaming_chair(accent: Color) -> void:
 
 
 func _build_beanbag(accent: Color) -> void:
-	var fabric := Build.material(accent, 0.95)
+	var fabric := Materials.surface("velvet", accent)
 	var bag := SphereMesh.new()
 	bag.radius = 0.45
 	bag.height = 0.6
@@ -71,15 +81,19 @@ func _build_beanbag(accent: Color) -> void:
 
 func _build_bed(accent: Color) -> void:
 	# Long side faces +Z, headboard at -X.
-	var wood := Build.material(Color(0.22, 0.16, 0.12), 0.6)
-	var sheet := Build.material(Color(0.88, 0.88, 0.9), 0.9)
-	var blanket := Build.material(accent, 0.9)
+	var wood := Materials.surface("furniture_wood")
+	var sheet := Materials.surface("linen")
+	var blanket := Materials.surface("blanket", accent)
 	Build.add_box(self, Vector3(2.05, 0.3, 1.45), Vector3(0, 0.15, 0), wood)  # frame
 	Build.add_box(self, Vector3(2.0, 0.2, 1.4), Vector3(0, 0.4, 0), sheet)  # mattress
 	Build.add_box(self, Vector3(1.35, 0.06, 1.44), Vector3(0.3, 0.52, 0), blanket, false)
 	Build.add_box(self, Vector3(0.08, 1.0, 1.45), Vector3(-1.04, 0.5, 0), wood)  # headboard
 	for z in [-0.33, 0.33]:
 		Build.add_box(self, Vector3(0.35, 0.12, 0.55), Vector3(-0.78, 0.56, z), sheet, false)  # pillows
+	var throw_pillows := Materials.model("throw_pillows_01", 0.8)  # Poly Haven, CC0
+	throw_pillows.position = Vector3(-0.58, 0.62, 0.0)
+	throw_pillows.rotation.y = PI / 2.0
+	add_child(throw_pillows)
 
 
 func _ready() -> void:
@@ -92,6 +106,8 @@ func get_prompt() -> String:
 			return "[E]  Sit on the bed"
 		BEANBAG:
 			return "[E]  Flop into the bean bag"
+		SOFA:
+			return "[E]  Sit on the sofa"
 	return "[E]  Sit down"
 
 

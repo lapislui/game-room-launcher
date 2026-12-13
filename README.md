@@ -4,10 +4,12 @@
 
 A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw.
 
-![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, PC desk, arcade cabinet](docs/room.png)
+![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, sofa, PC desk, arcade cabinet](docs/room.png)
 
-| Carrying a game to the console | The rest of the library, spine-out |
+| From the sofa | The PC corner |
 | --- | --- |
+| ![TV wall from the sofa](docs/tv-wall.png) | ![PC desk](docs/desk.png) |
+| **Carrying a game to the console** | **The rest of the library, spine-out** |
 | ![Carrying a case](docs/carry.png) | ![Bookcase](docs/bookcase.png) |
 | **The bedroom** | **Bedroom door, back to the game room** |
 | ![Bedroom](docs/bedroom.png) | ![Bedroom door](docs/bedroom-door.png) |
@@ -28,7 +30,7 @@ To build the .exe yourself: install the 4.8 export templates (Editor > Manage Ex
 
 ## The rooms
 
-**The game room.** Dark walls, RGB LED strips around the ceiling that flow through the colours, a "GAME ON" neon sign over a wall-mounted TV with bias lighting, a media stand with the console and a controller, a gaming chair and a bean bag on a rug, a PC desk, an arcade cabinet, plants, a floor lamp, and three framed posters that show the covers of your three most recently played games.
+**The game room.** Plastered walls and carpet, RGB LED strips around the ceiling that flow through the colours, a "GAME ON" neon sign over a wall-mounted TV with bias lighting, a media stand with the console and a controller, a leather sofa under a pendant lamp, a coffee table and a velvet bean bag on a rug, a PC desk with an arm lamp, a succulent and a rubber duck (pick it up, throw it), an arcade cabinet, potted plants, a dartboard, a wall clock, a floor lamp, and three framed posters that show the covers of your three most recently played games.
 
 - **The TV** shows whichever game you look at, "Now playing" when one launches, and its glow tints the room in the colour on screen. The TV remote (in the bedroom) flips it through every game in the room.
 - **The console** on the media stand: carry a game case to it and press E, or just throw it in. The case slides into the slot, the game launches, and the case floats back to its shelf.
@@ -36,11 +38,11 @@ To build the .exe yourself: install the 4.8 export templates (Editor > Manage Ex
 - **The PC** opens the game library: add one game by picking its .exe, scan for games, and set the cover art key.
 - **The arcade cabinet** launches a random game from your library.
 
-**The bedroom**, through the door: a bed you can sit on, a dresser with three working drawers, a nightstand with a drawer (the TV remote is in it, and things in drawers ride along when you open them), a radio playing a chiptune loop generated in code, a bedside lamp, a rug, a poster, and a window onto a moonlit night.
+**The bedroom**, through the door: wood floor, a bed with linen sheets, a knitted blanket and throw pillows that you can sit on, a dresser with three working drawers, a nightstand with a drawer (the TV remote is in it, and things in drawers ride along when you open them), a boombox playing a chiptune loop generated in code, an alarm clock, a bedside lamp, a ceiling fan that turns, a wall clock, a rug, a poster, and a window onto a moonlit night.
 
 Each room has its own light switch by the door. With the lights off the RGB strips, TV and monitor still glow, and F turns on a flashlight.
 
-Everything is built in code from boxes, cylinders and spheres: no imported models, textures or audio files. That includes the sound: switch clicks, the door creak and latch, drawers sliding, pick-up blips, throws, thuds when things land (louder the harder they hit), the console chime and footsteps are all synthesized from sine waves and filtered noise the first time they play.
+The furniture, decor and surfaces use free CC0 photo-scanned textures and models from [Poly Haven](https://polyhaven.com), listed in [CREDITS.md](CREDITS.md). Surfaces are box geometry built in code with the textures mapped triplanar, so they tile at real-world scale on any size of wall, shelf or drawer. There are no audio files: switch clicks, the door creak and latch, drawers sliding, pick-up blips, throws, thuds when things land (louder the harder they hit), the console chime and footsteps are all synthesized from sine waves and filtered noise the first time they play.
 
 ## Controls
 
@@ -110,11 +112,13 @@ scenes/main.tscn          Entry scene (just a root node with main.gd)
 scripts/main.gd           Wiring: rooms, lights, shelves of games, HUD, menu, dialogs, scan and art flow
 scripts/rooms/game_room.gd  The gamer's room: shell, RGB lighting, TV wall, seating, PC corner, decor
 scripts/rooms/bedroom.gd    The bedroom: bed, dresser, nightstand, radio, lamp, window
-scripts/rooms/furniture.gd  Shared furniture: drawer units, plants, rugs, posters, lamps, small items
+scripts/rooms/furniture.gd  Shared furniture: drawer units, plant and decor models, rugs, posters, lamps, small items
+scripts/materials.gd      Named PBR surfaces from the CC0 textures, and glTF model loading
 scripts/player.gd         First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
 scripts/game_case.gd      A real-size game case: cover, spine, prompt (a Pickable)
 scripts/props/            pickable, shelf (ledge/bookcase), door, drawer, light_switch, tv, tv_remote,
-                          radio, chair (gaming chair/bean bag/bed), console, led_strip, pc_monitor, arcade
+                          radio, chair (sofa/gaming chair/bean bag/bed), console, led_strip, pc_monitor,
+                          arcade, ceiling_fan
 scripts/build.gd          Geometry helpers (box/cylinder meshes and shapes, materials)
 scripts/game_library.gd   games.json: load/save/add/remove, recently played, name guessing
 scripts/game_launcher.gd  Starts a game in its own folder (PowerShell + ProcessStartInfo)
@@ -127,5 +131,8 @@ tests/cover_art_test.gd   Cover art over real HTTP against the mock API
 tests/mock_sgdb.py        Stand-in SteamGridDB API server for the cover art test
 tests/run_tests.sh        Runs both
 tests/strict_warnings.cfg Turns GDScript warnings into errors for CI
+assets/textures/          CC0 textures (albedo, normal, roughness) from Poly Haven
+assets/models/            CC0 glTF models from Poly Haven
+CREDITS.md                Where every asset comes from
 .github/workflows/        CI: strict tests, then the Windows build
 ```

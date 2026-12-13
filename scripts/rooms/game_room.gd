@@ -1,9 +1,10 @@
 class_name GameRoom
 extends Node3D
-## The main room: a gamer's den. Dark walls, RGB LED strips around the ceiling
-## and behind the TV, a neon sign, a wall-mounted TV over a media stand with
-## the console, a gaming chair and a bean bag on a rug, a PC desk, an arcade
-## cabinet, plants and framed posters. Recently played games stand face-out on
+## The main room: a gamer's den. Dark plaster walls and carpet, RGB LED strips
+## around the ceiling and behind the TV, a neon sign, a wall-mounted TV over a
+## media stand with the console, a sofa, coffee table and bean bag on a rug, a
+## PC desk, an arcade cabinet, plants, a dartboard and framed posters.
+## Surfaces use CC0 photo textures and the furniture CC0 models (see CREDITS.md). Recently played games stand face-out on
 ## ledges beside the TV; the rest go spine-out in bookcases.
 ## Origin is the middle of the floor. North (-Z) is the TV wall; the door to the
 ## bedroom is in the east (+X) wall.
@@ -25,12 +26,9 @@ const ArcadeScript := preload("res://scripts/props/arcade.gd")
 const DoorScript := preload("res://scripts/props/door.gd")
 const LightSwitchScript := preload("res://scripts/props/light_switch.gd")
 
-const FLOOR_COLOR := Color(0.16, 0.16, 0.19)
-const WALL_COLOR := Color(0.12, 0.13, 0.19)
-const CEILING_COLOR := Color(0.09, 0.09, 0.12)
 const ACCENT := Color(0.55, 0.25, 1.0)  # purple
 const ACCENT_2 := Color(0.1, 0.85, 0.95)  # cyan
-const SHELF_WOOD := Color(0.1, 0.1, 0.12)
+const SHELF_WOOD := Color(0.6, 0.55, 0.52)  # tint over the walnut texture
 
 var tv: StaticBody3D
 var console: StaticBody3D
@@ -93,19 +91,21 @@ func _build_shell() -> void:
 	var h := SIZE.y
 	var d := SIZE.z
 	var t := WALL
-	add_child(Build.static_box("Floor", Vector3(w, t, d), Vector3(0, -t / 2.0, 0), FLOOR_COLOR, 1.0))
-	add_child(Build.static_box("Ceiling", Vector3(w, t, d), Vector3(0, h + t / 2.0, 0), CEILING_COLOR))
-	add_child(Build.static_box("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), WALL_COLOR))
-	add_child(Build.static_box("WallSouth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, d / 2.0 + t / 2.0), WALL_COLOR))
-	add_child(Build.static_box("WallWest", Vector3(t, h, d), Vector3(-w / 2.0 - t / 2.0, h / 2.0, 0), WALL_COLOR))
+	var floor_mat := Materials.surface("game_floor")
+	var wall := Materials.surface("game_wall")
+	add_child(Build.static_box_mat("Floor", Vector3(w, t, d), Vector3(0, -t / 2.0, 0), floor_mat))
+	add_child(Build.static_box_mat("Ceiling", Vector3(w, t, d), Vector3(0, h + t / 2.0, 0), Materials.surface("game_ceiling")))
+	add_child(Build.static_box_mat("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), wall))
+	add_child(Build.static_box_mat("WallSouth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, d / 2.0 + t / 2.0), wall))
+	add_child(Build.static_box_mat("WallWest", Vector3(t, h, d), Vector3(-w / 2.0 - t / 2.0, h / 2.0, 0), wall))
 
 	var east_x := w / 2.0 + t / 2.0
 	var door_end := DOOR_Z + DOOR_WIDTH
 	var north_len := DOOR_Z + d / 2.0
 	var south_len := d / 2.0 - door_end
-	add_child(Build.static_box("WallEast", Vector3(t, h, north_len), Vector3(east_x, h / 2.0, -d / 2.0 + north_len / 2.0), WALL_COLOR))
-	add_child(Build.static_box("WallEastSouth", Vector3(t, h, south_len), Vector3(east_x, h / 2.0, door_end + south_len / 2.0), WALL_COLOR))
-	add_child(Build.static_box("DoorLintel", Vector3(t, h - DOOR_HEIGHT, DOOR_WIDTH), Vector3(east_x, (h + DOOR_HEIGHT) / 2.0, DOOR_Z + DOOR_WIDTH / 2.0), WALL_COLOR))
+	add_child(Build.static_box_mat("WallEast", Vector3(t, h, north_len), Vector3(east_x, h / 2.0, -d / 2.0 + north_len / 2.0), wall))
+	add_child(Build.static_box_mat("WallEastSouth", Vector3(t, h, south_len), Vector3(east_x, h / 2.0, door_end + south_len / 2.0), wall))
+	add_child(Build.static_box_mat("DoorLintel", Vector3(t, h - DOOR_HEIGHT, DOOR_WIDTH), Vector3(east_x, (h + DOOR_HEIGHT) / 2.0, DOOR_Z + DOOR_WIDTH / 2.0), wall))
 
 	var hinge := Node3D.new()
 	hinge.name = "DoorHinge"
@@ -182,7 +182,7 @@ func _build_tv_wall() -> void:
 	var stand := StaticBody3D.new()
 	stand.name = "MediaStand"
 	stand.position = Vector3(0, 0, wall_z + 0.24)
-	var black := Build.material(Color(0.06, 0.06, 0.07), 0.4)
+	var black := Materials.surface("black_wood")
 	Build.add_box(stand, Vector3(2.2, 0.45, 0.45), Vector3(0, 0.225 + 0.05, 0), black)
 	Build.add_box(stand, Vector3(2.1, 0.05, 0.4), Vector3(0, 0.025, 0), Build.material(Color(0.02, 0.02, 0.02)), false)
 	add_child(stand)
@@ -245,18 +245,39 @@ func _build_tv_wall() -> void:
 # ---------------------------------------------------------------- seating
 
 func _build_seating() -> void:
-	Furniture.rug(self, Vector3(0, 0, -1.9), Vector2(3.4, 2.4), Color(0.2, 0.12, 0.3), Color(0.08, 0.06, 0.12))
-	var chair: StaticBody3D = ChairScript.new()
-	chair.name = "GamingChair"
-	chair.setup(ChairScript.GAMING, ACCENT)
-	chair.position = Vector3(0.3, 0, -1.7)
-	chair.rotation.y = PI  # facing the TV
-	add_child(chair)
+	Furniture.rug(self, Vector3(0, 0, -1.9), Vector2(3.4, 2.6), Materials.surface("velvet", Color(0.42, 0.28, 0.62)), Color(0.08, 0.06, 0.12))
+
+	var sofa: StaticBody3D = ChairScript.new()
+	sofa.name = "Sofa"
+	sofa.setup(ChairScript.SOFA, ACCENT)
+	sofa.position = Vector3(0, 0, -0.85)
+	sofa.rotation.y = PI  # facing the TV
+	add_child(sofa)
+
+	var table := Build.model_body("CoffeeTable", Materials.model("modern_coffee_table_01"), Vector3(0.6, 0.39, 1.2))
+	table.position = Vector3(0, 0, -2.25)
+	table.rotation.y = PI / 2.0  # long side along the sofa
+	add_child(table)
+
+	# Pendant lamp over the sofa (kept out of the line of sight to the TV), on the main switch.
+	var pendant := Materials.model("modern_ceiling_lamp_01")
+	pendant.position = Vector3(0, SIZE.y - 0.82, -0.75)  # cord partly hidden in the ceiling
+	Materials.no_shadows(pendant)  # it hangs right under the ceiling light
+	add_child(pendant)
+	var pendant_light := OmniLight3D.new()
+	pendant_light.name = "PendantLight"
+	pendant_light.position = Vector3(0, SIZE.y - 0.7, -0.75)
+	pendant_light.light_color = Color(1.0, 0.82, 0.6)
+	pendant_light.light_energy = 0.7
+	pendant_light.omni_range = 3.0
+	pendant_light.add_to_group(LIGHTS)
+	add_child(pendant_light)
+
 	var beanbag: StaticBody3D = ChairScript.new()
 	beanbag.name = "BeanBag"
-	beanbag.setup(ChairScript.BEANBAG, Color(0.1, 0.55, 0.6))
-	beanbag.position = Vector3(-1.4, 0, -2.1)
-	beanbag.rotation.y = PI - 0.35
+	beanbag.setup(ChairScript.BEANBAG, Color(0.35, 0.85, 0.9))
+	beanbag.position = Vector3(-1.75, 0, -1.6)
+	beanbag.rotation.y = PI - 0.5
 	add_child(beanbag)
 
 
@@ -269,7 +290,7 @@ func _build_pc_corner() -> void:
 	desk.name = "PCDesk"
 	desk.position = Vector3(west + 0.4, 0, desk_z)
 	desk.rotation.y = PI / 2.0  # front (+Z) faces east, into the room
-	var top_mat := Build.material(Color(0.08, 0.08, 0.09), 0.35)
+	var top_mat := Materials.surface("black_wood")
 	var legs := Build.material(Color(0.03, 0.03, 0.03), 0.5)
 	Build.add_box(desk, Vector3(1.5, 0.04, 0.7), Vector3(0, 0.74, 0), top_mat)
 	for x in [-0.72, 0.72]:
@@ -306,6 +327,27 @@ func _build_pc_corner() -> void:
 	desk_chair.rotation.y = -PI / 2.0  # facing the monitor
 	add_child(desk_chair)
 
+	# Desk clutter: an arm lamp, a little succulent, and a rubber duck you can throw.
+	Furniture.decor(self, "desk_lamp_arm_01", Transform3D(Basis(Vector3.UP, -PI / 2.0 + 0.5), Vector3(west + 0.2, 0.76, desk_z + 0.62)))
+	Furniture.plant(self, Vector3(west + 0.3, 0.76, desk_z - 0.62), "potted_plant_04", 0.0, false)
+	var duck := Pickable.new()
+	duck.name = "RubberDuck"
+	duck.display_name = "rubber duck"
+	duck.mass = 0.05
+	duck.position = Vector3(west + 0.62, 0.78, desk_z - 0.45)
+	duck.rotation.y = PI / 2.0 + 0.4
+	duck.add_child(Materials.model("rubber_duck_toy", 0.35))
+	duck.add_child(Build.box_shape(Vector3(0.075, 0.1, 0.105), Vector3(0, 0.05, 0)))
+	add_child(duck)
+	var desk_light := OmniLight3D.new()  # the arm lamp's glow on the desk
+	desk_light.name = "DeskLampLight"
+	desk_light.position = Vector3(west + 0.5, 1.25, desk_z + 0.35)
+	desk_light.light_color = Color(1.0, 0.88, 0.7)
+	desk_light.light_energy = 0.6
+	desk_light.omni_range = 1.8
+	desk_light.add_to_group(LIGHTS)
+	add_child(desk_light)
+
 
 func _rotated_box(size: Vector3, color: Color, pos: Vector3, yaw: float) -> MeshInstance3D:
 	var mesh := Build.box_mesh(size, Build.material(color, 0.4), pos)
@@ -322,8 +364,10 @@ func _build_decor() -> void:
 	arcade.rotation.y = -PI / 2.0
 	add_child(arcade)
 
-	Furniture.plant(self, Vector3(-SIZE.x / 2.0 + 0.35, 0, -SIZE.z / 2.0 + 0.35), 1.2)
-	Furniture.plant(self, Vector3(SIZE.x / 2.0 - 0.35, 0, SIZE.z / 2.0 - 0.35), 0.9)
+	Furniture.plant(self, Vector3(-SIZE.x / 2.0 + 0.45, 0, -SIZE.z / 2.0 + 0.45), "potted_plant_01")
+	Furniture.plant(self, Vector3(SIZE.x / 2.0 - 0.5, 0, SIZE.z / 2.0 - 0.5), "potted_plant_02", 0.7)
+	Furniture.decor(self, "dartboard", Transform3D(Basis(Vector3.UP, PI), Vector3(3.9, 1.75, SIZE.z / 2.0 - 0.005)))
+	Furniture.decor(self, "wall_clock", Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(SIZE.x / 2.0 - 0.005, 2.35, -1.55)))
 	Furniture.lamp(self, Vector3(-SIZE.x / 2.0 + 0.35, 0, 3.6), LIGHTS, true)
 
 	# Three framed posters on the wall behind the spawn; main.gd puts the

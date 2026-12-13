@@ -56,6 +56,25 @@ static func static_box(node_name: String, size: Vector3, pos: Vector3, color: Co
 	return body
 
 
+## Like static_box, with a ready-made material (a textured surface from Materials).
+static func static_box_mat(node_name: String, size: Vector3, pos: Vector3, mat: Material) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = node_name
+	body.position = pos
+	add_box(body, size, Vector3.ZERO, mat)
+	return body
+
+
+## A static body around a model: the model for looks, a box for collision.
+## The box is size, standing on the origin (bottom at y = 0).
+static func model_body(node_name: String, model: Node3D, size: Vector3, box_offset := Vector3.ZERO) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = node_name
+	body.add_child(model)
+	body.add_child(box_shape(size, Vector3(0, size.y / 2.0, 0) + box_offset))
+	return body
+
+
 static func cylinder_mesh(radius: float, height: float, mat: Material, pos := Vector3.ZERO) -> MeshInstance3D:
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = radius

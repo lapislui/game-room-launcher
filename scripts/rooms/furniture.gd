@@ -1,13 +1,14 @@
 class_name Furniture
 extends RefCounted
-## Furniture shared by both rooms, built from boxes and cylinders.
+## Furniture shared by both rooms: built from boxes with photo textures, or
+## CC0 models from Poly Haven (see CREDITS.md).
 
 const DrawerScript := preload("res://scripts/props/drawer.gd")
 
 
 ## A cabinet with working drawers (a dresser, or a nightstand with one drawer).
 ## Front faces +Z of `xform`. Returns the drawers, top one first.
-static func drawer_unit(parent: Node3D, node_name: String, xform: Transform3D, drawer_count: int, wood: Color) -> Array[AnimatableBody3D]:
+static func drawer_unit(parent: Node3D, node_name: String, xform: Transform3D, drawer_count: int) -> Array[AnimatableBody3D]:
 	var unit := Node3D.new()
 	unit.name = node_name
 	unit.transform = xform
@@ -16,7 +17,7 @@ static func drawer_unit(parent: Node3D, node_name: String, xform: Transform3D, d
 	var height := 0.17 + 0.25 * drawer_count
 	var frame := StaticBody3D.new()
 	frame.name = "Frame"
-	var mat := Build.material(wood, 0.7)
+	var mat := Materials.surface("furniture_wood")
 	Build.add_box(frame, Vector3(0.03, height, 0.5), Vector3(-0.365, height / 2.0, 0), mat)
 	Build.add_box(frame, Vector3(0.03, height, 0.5), Vector3(0.365, height / 2.0, 0), mat)
 	Build.add_box(frame, Vector3(0.76, 0.03, 0.5), Vector3(0, height + 0.015, 0), mat)
@@ -28,7 +29,7 @@ static func drawer_unit(parent: Node3D, node_name: String, xform: Transform3D, d
 	for i in drawer_count:
 		var drawer: AnimatableBody3D = DrawerScript.new()
 		drawer.name = "Drawer%d" % i
-		drawer.setup(wood.lightened(0.12))
+		drawer.setup(Color(1.15, 1.08, 1.0))
 		drawer.position = Vector3(0, height - 0.15 - 0.25 * i, 0.02)
 		unit.add_child(drawer)
 		drawers.append(drawer)
@@ -45,37 +46,33 @@ static func in_drawer(drawers: Array[AnimatableBody3D], index: int, offset: Vect
 	return drawers[index].position + Vector3(0, -DrawerScript.SIZE.y / 2.0 + 0.01, 0) + offset
 
 
-static func plant(parent: Node3D, pos: Vector3, height := 1.0) -> void:
+## A potted plant model (potted_plant_01: tall, _02: bushy, _04: small succulent).
+static func plant(parent: Node3D, pos: Vector3, model_name := "potted_plant_01", yaw := 0.0, solid := true) -> void:
 	var plant_root := StaticBody3D.new()
-	plant_root.name = "Plant"
+	plant_root.name = model_name.to_pascal_case()
 	plant_root.position = pos
-	var pot := Build.material(Color(0.75, 0.42, 0.3), 0.8)
-	plant_root.add_child(Build.cylinder_mesh(0.17, 0.3, pot, Vector3(0, 0.15, 0)))
-	plant_root.add_child(Build.cylinder_shape(0.17, 0.3, Vector3(0, 0.15, 0)))
-	var leaves := Build.material(Color(0.18, 0.45, 0.22), 0.9)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(pos)
-	for i in 7:
-		var leaf := SphereMesh.new()
-		leaf.radius = rng.randf_range(0.14, 0.22)
-		leaf.height = leaf.radius * 2.0
-		leaf.material = leaves
-		var mesh := MeshInstance3D.new()
-		mesh.mesh = leaf
-		var angle := TAU * i / 7.0
-		mesh.position = Vector3(cos(angle) * 0.15, 0.35 + rng.randf_range(0.1, height - 0.3), sin(angle) * 0.15)
-		mesh.scale = Vector3(1.0, 1.4, 1.0)
-		plant_root.add_child(mesh)
+	plant_root.rotation.y = yaw
+	plant_root.add_child(Materials.model(model_name))
+	if solid:
+		plant_root.add_child(Build.cylinder_shape(0.22, 0.6, Vector3(0, 0.3, 0)))
 	parent.add_child(plant_root)
 
 
-static func rug(parent: Node3D, center: Vector3, size: Vector2, color: Color, border: Color) -> void:
+static func rug(parent: Node3D, center: Vector3, size: Vector2, mat: Material, border: Color) -> void:
 	var rug_root := Node3D.new()
 	rug_root.name = "Rug"
 	rug_root.position = center
 	rug_root.add_child(Build.box_mesh(Vector3(size.x, 0.012, size.y), Build.material(border, 1.0), Vector3(0, 0.006, 0)))
-	rug_root.add_child(Build.box_mesh(Vector3(size.x - 0.2, 0.014, size.y - 0.2), Build.material(color, 1.0), Vector3(0, 0.007, 0)))
+	rug_root.add_child(Build.box_mesh(Vector3(size.x - 0.2, 0.014, size.y - 0.2), mat, Vector3(0, 0.007, 0)))
 	parent.add_child(rug_root)
+
+
+## A decoration model with no collision (wall clocks, dartboards, desk clutter).
+static func decor(parent: Node3D, model_name: String, xform: Transform3D, scale := 1.0) -> Node3D:
+	var node := Materials.model(model_name, scale)
+	node.transform = xform * Transform3D(Basis().scaled(Vector3.ONE * scale), Vector3.ZERO)
+	parent.add_child(node)
+	return node
 
 
 ## A framed picture on a wall, facing +Z of `xform`. Returns the picture's

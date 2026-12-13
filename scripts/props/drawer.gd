@@ -15,7 +15,7 @@ var _tween: Tween
 
 func setup(front_color: Color) -> void:
 	sync_to_physics = true
-	var wood := Build.material(Color(0.55, 0.4, 0.28), 0.75)
+	var wood := Materials.surface("drawer_wood")
 	var w := SIZE.x
 	var h := SIZE.y
 	var d := SIZE.z
@@ -24,7 +24,7 @@ func setup(front_color: Color) -> void:
 	Build.add_box(self, Vector3(t, h, d), Vector3(-w / 2.0, 0, 0), wood)  # left
 	Build.add_box(self, Vector3(t, h, d), Vector3(w / 2.0, 0, 0), wood)  # right
 	Build.add_box(self, Vector3(w, h, t), Vector3(0, 0, -d / 2.0), wood)  # back
-	Build.add_box(self, Vector3(w + 0.04, h + 0.04, 0.03), Vector3(0, 0, d / 2.0), Build.material(front_color, 0.6))
+	Build.add_box(self, Vector3(w + 0.04, h + 0.04, 0.03), Vector3(0, 0, d / 2.0), Materials.surface("drawer_wood", front_color))
 	var metal := Build.material(Color(0.85, 0.8, 0.65), 0.3, 0.8)
 	Build.add_box(self, Vector3(0.2, 0.03, 0.03), Vector3(0, 0, d / 2.0 + 0.03), metal, false)
 

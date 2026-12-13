@@ -1,5 +1,5 @@
 extends StaticBody3D
-## A little radio. E turns it on and off. The music is a chiptune loop
+## A boombox (Poly Haven's boombox model, CC0). E turns it on and off. The music is a chiptune loop
 ## generated in code the first time it's switched on, so the project needs no
 ## audio files.
 
@@ -17,11 +17,10 @@ var _led_material: StandardMaterial3D
 ## Front (+Z) has the speaker. Call before adding to the tree.
 func setup() -> void:
 	name = "Radio"
-	Build.add_box(self, Vector3(0.42, 0.22, 0.14), Vector3(0, 0.11, 0), Build.material(Color(0.55, 0.15, 0.12), 0.5))
-	Build.add_box(self, Vector3(0.2, 0.15, 0.01), Vector3(-0.08, 0.11, 0.07), Build.material(Color(0.1, 0.1, 0.1), 0.9), false)
-	Build.add_box(self, Vector3(0.012, 0.2, 0.012), Vector3(0.17, 0.32, -0.04), Build.material(Color(0.8, 0.8, 0.8), 0.3, 0.9), false)
+	add_child(Materials.model("boombox", 0.55))  # 40 x 26 x 10 cm at this scale
+	add_child(Build.box_shape(Vector3(0.4, 0.26, 0.11), Vector3(0, 0.13, 0.015)))
 	_led_material = Build.glow_material(Color(0.2, 1.0, 0.3), 0.0)
-	Build.add_box(self, Vector3(0.025, 0.025, 0.01), Vector3(0.12, 0.15, 0.07), _led_material, false)
+	Build.add_box(self, Vector3(0.02, 0.02, 0.008), Vector3(0.0, 0.2, 0.07), _led_material, false)
 
 	player = AudioStreamPlayer3D.new()
 	player.name = "Speaker"
