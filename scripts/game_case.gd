@@ -1,19 +1,15 @@
 extends Pickable
-## A game case standing on a pedestal.
-##   kind "game": tap E launches it, hold E picks it up (carry it to the console
-##                or throw it in), X removes it from the room.
-##   kind "add":  tap E opens the Add Game file picker.
-##   kind "scan": tap E opens the Scan for games window.
-## Its front (the +Z face) shows the game's cover art from SteamGridDB, or the
-## title in big letters until art arrives (or if there is none).
+## A game case, real size (about 17 x 25 cm). It stands face-out on a ledge
+## or spine-out in a bookcase.
+##   Tap E: launch the game.  Hold E: pick it up (it turns its cover to you,
+##   carry it to the console or throw it in).  X: remove it from the room.
+## The front (+Z) shows the SteamGridDB cover, or the title until art arrives.
+## The spine (-X side) shows the title, for bookcases.
 
 const KIND_GAME := "game"
-const KIND_ADD := "add"
-const KIND_SCAN := "scan"
 
-const SIZE := Vector3(0.58, 0.87, 0.1)  # 2:3 front, the shape of SteamGridDB's 600x900 art
-const LABEL_PIXEL_SIZE := 0.0025
-const LABEL_WIDTH_PX := (0.58 - 0.08) / 0.0025  # case width minus a margin, in label pixels
+const SIZE := Vector3(0.17, 0.255, 0.024)  # 2:3 front, the shape of SteamGridDB's 600x900 art
+const LABEL_WIDTH_PX := 200.0  # text box width in label pixels; pixel size scales it to the case
 const MAX_FONT_SIZE := 48
 const MIN_FONT_SIZE := 20
 const AVG_GLYPH_WIDTH := 0.6  # average glyph width as a fraction of font size
@@ -23,7 +19,6 @@ var game_name := ""
 var exe_path := ""
 var case_color := Color.WHITE
 var cover_texture: Texture2D = null
-## SIZE times the scale passed to setup(): shelf cases are smaller.
 var case_size := SIZE
 
 var _material: StandardMaterial3D
@@ -31,45 +26,64 @@ var _title: Label3D
 var _cover: MeshInstance3D
 
 
-## Call before adding to the tree. size_scale < 1 makes the smaller shelf cases.
-func setup(case_kind: String, title: String, path: String, color: Color, size_scale := 1.0) -> void:
-	kind = case_kind
+## Call before adding to the tree.
+func setup(title: String, path: String, color: Color, size_scale := 1.0) -> void:
 	game_name = title
 	display_name = title
 	exe_path = path
 	case_color = color
 	name = "Case"
 	case_size = SIZE * size_scale
-	if case_kind == KIND_GAME:
-		add_to_group("game_case")
-	freeze = true  # sits still on its pedestal until picked up
-	mass = 0.6
+	add_to_group("game_case")
+	freeze = true  # sits still on its shelf until picked up
+	mass = 0.15
 	continuous_cd = true
+	hold_offset = Vector3(0.0, -0.12, -0.55)  # close and in view, so you can read the cover
+	face_camera = true
 
 	add_child(Build.box_shape(case_size))
 
-	_material = Build.material(color, 0.35)
+	_material = Build.material(color.darkened(0.15), 0.35)
 	_material.emission = color
-	_material.emission_energy_multiplier = 0.7
+	_material.emission_energy_multiplier = 0.6
 	add_child(Build.box_mesh(case_size, _material))
 
+	_title = _make_label(title, case_size.x - 0.02, 48)
+	_title.name = "Title"
+	_title.font_size = _font_size_for(title)
+	_title.position = Vector3(0.0, 0.0, case_size.z / 2.0 + 0.001)
+	add_child(_title)
+
+	# Spine: the left side, title running bottom to top like a real case.
+	var spine := _make_label(_spine_text(title), case_size.y - 0.02, 22)
+	spine.name = "Spine"
+	spine.autowrap_mode = TextServer.AUTOWRAP_OFF
+	spine.position = Vector3(-case_size.x / 2.0 - 0.001, 0.0, 0.0)
+	spine.rotation = Vector3(0.0, -PI / 2.0, PI / 2.0)
+	add_child(spine)
+
+
+func _make_label(text: String, width_m: float, font_size: int) -> Label3D:
 	var label := Label3D.new()
-	_title = label
-	label.name = "Title"
-	label.text = title
-	label.font_size = _font_size_for(title)
-	label.outline_size = 10
-	label.pixel_size = LABEL_PIXEL_SIZE * size_scale
+	label.text = text
+	label.font_size = font_size
+	label.outline_size = 8
+	label.pixel_size = width_m / LABEL_WIDTH_PX
 	label.width = LABEL_WIDTH_PX
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.double_sided = false
-	label.position = Vector3(0.0, 0.0, case_size.z / 2.0 + 0.003)
-	add_child(label)
+	return label
+
+
+## Spines are narrow: long titles are cut with an ellipsis (Label3D can't do it itself).
+static func _spine_text(title: String) -> String:
+	const MAX_CHARS := 16
+	return title if title.length() <= MAX_CHARS else title.substr(0, MAX_CHARS - 1).strip_edges() + "…"
 
 
 func can_pick_up() -> bool:
-	return kind == KIND_GAME
+	return true
 
 
 # Shrink the font until the longest word fits on one line, so titles wrap
@@ -92,15 +106,15 @@ func set_cover(texture: Texture2D) -> void:
 		return
 	if _cover == null:
 		var quad := QuadMesh.new()
-		quad.size = Vector2(case_size.x - 0.02 * case_size.x / SIZE.x, case_size.y - 0.02 * case_size.y / SIZE.y)
+		quad.size = Vector2(case_size.x * 0.96, case_size.y * 0.97)
 		var mat := StandardMaterial3D.new()
-		mat.roughness = 0.45
+		mat.roughness = 0.4
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		quad.material = mat
 		_cover = MeshInstance3D.new()
 		_cover.name = "Cover"
 		_cover.mesh = quad
-		_cover.position = Vector3(0.0, 0.0, case_size.z / 2.0 + 0.002)
+		_cover.position = Vector3(0.0, 0.0, case_size.z / 2.0 + 0.0008)
 		add_child(_cover)
 	(_cover.mesh.material as StandardMaterial3D).albedo_texture = texture
 	_cover.visible = true
@@ -113,8 +127,4 @@ func set_focused(focused: bool) -> void:
 
 
 func get_prompt() -> String:
-	if kind == KIND_ADD:
-		return "[E]  Add a game"
-	if kind == KIND_SCAN:
-		return "[E]  Scan for installed games"
 	return "[E]  Play %s      [Hold E]  Pick up      [X]  Remove" % game_name

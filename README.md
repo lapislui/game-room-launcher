@@ -2,30 +2,21 @@
 
 [![Test and build](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml)
 
-A walkable 3D game room built in Godot 4.8 that launches the PC games installed on your machine. Each game stands on a pedestal as a 3D case. Walk up and press E to play, or pick the case up, carry it to the console and drop it in. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV, a radio, a chair, things to pick up and throw.
+A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw.
 
-![The game room: cases with cover art, console and TV](docs/room.png)
+![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, PC desk, arcade cabinet](docs/room.png)
 
-| Lounge with working drawers, radio and chair | Lights off, flashlight on |
+| Carrying a game to the console | The rest of the library, spine-out |
 | --- | --- |
-| ![Lounge](docs/lounge.png) | ![Flashlight](docs/flashlight.png) |
-| **Shelves for big libraries** | **Esc menu** |
-| ![Shelves](docs/shelves.png) | ![Menu](docs/menu.png) |
+| ![Carrying a case](docs/carry.png) | ![Bookcase](docs/bookcase.png) |
+| **The bedroom** | **Bedroom door, back to the game room** |
+| ![Bedroom](docs/bedroom.png) | ![Bedroom door](docs/bedroom-door.png) |
 
 *Renders from the project. Cover art in these shots is placeholder posters; in use it comes from SteamGridDB.*
 
-## Status
-
-- [x] Phase 1: Walkable room with physics (first-person controller, pushable crates)
-- [x] Phase 2: Game cases on pedestals, look + E to launch, in-room Add Game station, X to remove
-- [x] Phase 3: Scan stand + startup check: scan folders and the Windows installed-programs list, tick what to add
-- [x] Phase 4: Hands-on room: carry/throw, console insert, door to a lounge, drawers, light switches, flashlight, TV, radio, chair
-- [x] Phase 5: Cover art from SteamGridDB on each case and on the TV, cached on disk
-- [x] Phase 6: Shelves for big libraries, generated sound effects and footsteps, Esc settings menu, Windows .exe built by CI
-
 ## Download
 
-Every push to `main` is tested and built by GitHub Actions. Grab `GameRoomLauncher.exe` from the latest run's artifacts on the [Actions tab](https://github.com/lapislui/game-room-launcher/actions), or from [Releases](https://github.com/lapislui/game-room-launcher/releases) for tagged versions. It is a single file with the game embedded; no install, no Godot needed.
+Every push to `main` is tested and built by GitHub Actions. Grab `GameRoomLauncher.exe` from the latest run's artifacts on the [Actions tab](https://github.com/lapislui/game-room-launcher/actions), or from [Releases](https://github.com/lapislui/game-room-launcher/releases) for tagged versions. It is a single file with the game embedded; no install, no Godot needed. Windows SmartScreen will warn about an unknown publisher the first time (the build is not code-signed): More info > Run anyway.
 
 ## Run from source
 
@@ -35,35 +26,21 @@ Every push to `main` is tested and built by GitHub Actions. Grab `GameRoomLaunch
 
 To build the .exe yourself: install the 4.8 export templates (Editor > Manage Export Templates), then Project > Export > Windows Desktop. The preset is in `export_presets.cfg`.
 
-## Adding a game
+## The rooms
 
-Walk to the green **+ ADD GAME** stand, look at it, press E. Pick the game's `.exe` (or a `.lnk` shortcut), confirm the name, and a new case appears in the room. The name is guessed from the game's folder, skipping generic folders like `bin`, `x64` or `Binaries/Win64`.
+**The game room.** Dark walls, RGB LED strips around the ceiling that flow through the colours, a "GAME ON" neon sign over a wall-mounted TV with bias lighting, a media stand with the console and a controller, a gaming chair and a bean bag on a rug, a PC desk, an arcade cabinet, plants, a floor lamp, and three framed posters that show the covers of your three most recently played games.
 
-The list is saved to `games.json` in Godot's user folder:
+- **The TV** shows whichever game you look at, "Now playing" when one launches, and its glow tints the room in the colour on screen. The TV remote (in the bedroom) flips it through every game in the room.
+- **The console** on the media stand: carry a game case to it and press E, or just throw it in. The case slides into the slot, the game launches, and the case floats back to its shelf.
+- **The ledges** beside the TV hold your 20 most recently played games face-out. Everything else stands spine-out in bookcases, filled from eye level. Hold E on a case to take it off the shelf: it turns its cover towards you. Press E on a shelf to put back any of its cases you left lying around.
+- **The PC** opens the game library: add one game by picking its .exe, scan for games, and set the cover art key.
+- **The arcade cabinet** launches a random game from your library.
 
-```
-%APPDATA%\Godot\app_userdata\Game Room Launcher\games.json
-```
+**The bedroom**, through the door: a bed you can sit on, a dresser with three working drawers, a nightstand with a drawer (the TV remote is in it, and things in drawers ride along when you open them), a radio playing a chiptune loop generated in code, a bedside lamp, a rug, a poster, and a window onto a moonlit night.
 
-## Scanning for installed games
+Each room has its own light switch by the door. With the lights off the RGB strips, TV and monitor still glow, and F turns on a flashlight.
 
-The blue **SCAN GAMES** stand opens the scan window. Add the folders your games live in (for example `D:/Games`): every subfolder counts as one game. Windows' installed-programs list (the registry Uninstall keys) is always checked too.
-
-For each game folder the scanner picks the most likely main exe: name closest to the folder name, shallowest, largest. It skips uninstallers, crash reporters, redistributables and anti-cheat helpers, and ignores folders such as `_CommonRedist` and Unreal's `Engine`.
-
-Results come up as a checklist. Games found in your folders are pre-ticked. Programs from the registry are pre-ticked only when their path looks like a game (contains `game` or `steamapps`), since that list also holds browsers and tools. Anything you untick, or later remove with X, is remembered and not suggested again. "Forget ignored" in the scan window resets that.
-
-A quick scan also runs in the background every time the launcher starts, and tells you when it finds something new.
-
-Scan folders and ignored games are saved to `settings.json` next to `games.json`.
-
-## Cover art
-
-Each case shows the game's box art from [SteamGridDB](https://www.steamgriddb.com). Get a free API key from your SteamGridDB profile (Preferences > API), then open the blue Scan stand, paste it into the Cover art field and press Save key. The key is stored in `settings.json` in Godot's user folder, never in the project. Setting the `SGDB_API_KEY` environment variable works too.
-
-For every game the launcher searches SteamGridDB by name, takes the best match, asks for a static 600x900 grid (any size if there is none), downloads it and saves it as a PNG under `covers/` next to `games.json`. Each game is looked up once: art is cached, and games SteamGridDB doesn't know are remembered so they aren't asked about again. Network or key problems are not remembered, so those games are retried next start. "Re-download all art" in the Scan window starts over.
-
-New games get their art as soon as they're added. Until then, or when there is none, the case shows the title in big letters.
+Everything is built in code from boxes, cylinders and spheres: no imported models, textures or audio files. That includes the sound: switch clicks, the door creak and latch, drawers sliding, pick-up blips, throws, thuds when things land (louder the harder they hit), the console chime and footsteps are all synthesized from sine waves and filtered noise the first time they play.
 
 ## Controls
 
@@ -73,8 +50,8 @@ New games get their art as soon as they're added. Until then, or when there is n
 | Mouse | Look |
 | Shift | Sprint |
 | Space | Jump |
-| E (tap) | Use what you're looking at: play a game, open a door or drawer, flip a switch, turn the TV or radio on, sit down. Small things (crates, mug, book, remote) get picked up |
-| E (hold) | Pick up a game case |
+| E (tap) | Use what you're looking at: play a game, open a door or drawer, flip a switch, turn the TV or radio on, sit down, open the PC library, play the arcade. Small things (controller, mug, book, remote) get picked up |
+| E (hold) | Take a game case off its shelf |
 | E (carrying) | Drop it. At the console with a game case: insert it and play |
 | Left mouse | Throw what you're carrying |
 | Right mouse | Use what you're carrying (the TV remote changes channel) |
@@ -82,19 +59,33 @@ New games get their art as soon as they're added. Until then, or when there is n
 | X | Remove the game you're looking at from the room (it stays installed) |
 | Esc | Menu: mouse sensitivity, field of view, volume, invert Y, show/hide the controls bar, quit |
 
-## The rooms
+## Adding games
 
-The main room holds the game stands, the green Add Game and blue Scan stands, and a desk with a console and a TV in front of the spawn. The TV shows whichever game you look at, and "Now playing" when one launches. Carry a game case to the console and press E, or just throw it in: it slides into the slot, the game launches, and the case floats back to its pedestal. A case left lying around can be called back by pressing E on its empty pedestal.
+Sit down at the PC (or just look at its monitor) and press E to open the library.
 
-A door in the east wall leads to the lounge: a cabinet with three drawers that slide out (the TV remote is in the top one, things inside ride along), a radio on top that plays a chiptune loop generated in code, a chair you can sit in, a side table with a mug and a book, and a pile of crates. Each room has its own light switch by the door. With the lights off the flashlight is how you find your way.
+**One game:** "Add one game" lets you pick its `.exe` (or a `.lnk` shortcut) and confirm the name. The name is guessed from the game's folder, skipping generic folders like `bin`, `x64` or `Binaries/Win64`.
 
-Past twelve games, the rest go on bookcases: three shelves of four smaller cases each, along the south wall behind the spawn first, then free-standing in the middle of the room, then in the lounge. Press E on a shelf to put back any of its cases you carried off.
+**Scanning:** add the folders your games live in (for example `D:/Games`) and press Scan now. Every subfolder counts as one game, and Windows' installed-programs list (the registry Uninstall keys) is always checked too. For each game folder the scanner picks the most likely main exe: name closest to the folder name, shallowest, largest. It skips uninstallers, crash reporters, redistributables and anti-cheat helpers, and ignores folders such as `_CommonRedist` and Unreal's `Engine`.
 
-Everything is built in code from boxes and cylinders, no imported models, textures or audio files. That includes the sound: switch clicks, the door creak and latch, drawers sliding, pick-up blips, throws, thuds when things land (louder the harder they hit), the console chime and footsteps are all synthesized from sine waves and filtered noise the first time they play.
+Results come up as a checklist. Games found in your folders are pre-ticked. Programs from the registry are pre-ticked only when their path looks like a game (contains `game` or `steamapps`), since that list also holds browsers and tools. Anything you untick, or later remove with X, is remembered and not suggested again; "Forget ignored" resets that. A quick scan also runs in the background every time the launcher starts, and tells you when it finds something new.
+
+The library is saved to `games.json`, scan folders and ignored games to `settings.json`, both in Godot's user folder:
+
+```
+%APPDATA%\Godot\app_userdata\Game Room Launcher\
+```
+
+## Cover art
+
+Each case shows the game's box art from [SteamGridDB](https://www.steamgriddb.com). Get a free API key from your SteamGridDB profile (Preferences > API), open the library on the PC, paste it into the Cover art field and press Save key. The key is stored in `settings.json`, never in the project. Setting the `SGDB_API_KEY` environment variable works too.
+
+For every game the launcher searches SteamGridDB by name, takes the best match, asks for a static 600x900 grid (any size if there is none), downloads it and saves it as a PNG under `covers/` next to `games.json`. Each game is looked up once: art is cached, and games SteamGridDB doesn't know are remembered so they aren't asked about again. Network or key problems are not remembered, so those games are retried next start. "Re-download all art" starts over. Until art arrives, or when there is none, a case shows its title.
 
 ## How launching works
 
-Games are started with their own folder as the working directory, because many games only find their data files that way. On Windows the launcher hands the job to PowerShell and .NET `ProcessStartInfo`, so paths with brackets (common in repack folder names) and games that need admin rights (UAC prompt) both work.
+Games start with their own folder as the working directory, because many games only find their data files that way. On Windows the launcher hands the job to PowerShell and .NET `ProcessStartInfo`, with literal paths, so brackets and apostrophes in folder names (common in repacks) are safe.
+
+Games start directly (CreateProcess), the way Steam and Playnite start them. Starting them through the Windows shell instead would make Windows show "Open File - Security Warning" for every game whose files came out of a downloaded zip. The shell is only used where it's needed: for `.lnk` shortcuts, and as a fallback for games that must run as administrator (CreateProcess fails with error 740), which then get the normal UAC prompt.
 
 ## Tests
 
@@ -106,44 +97,35 @@ Run everything locally with one command (needs Python 3 for the mock API server)
 GODOT=/path/to/godot tests/run_tests.sh
 ```
 
-Or one at a time. The headless smoke test uses its own temporary library and never touches your real `games.json`:
+**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E launches; holding E picks a case up and it turns to face you; inserting it into the console launches it and it floats back; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade launches something. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
 
-```
-godot --headless --path . --script res://tests/smoke_test.gd
-```
-
-The cover art test talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading:
-
-```
-python3 tests/mock_sgdb.py 8765 &
-MOCK_SGDB=http://127.0.0.1:8765/api/v2 godot --headless --path . --script res://tests/cover_art_test.gd
-```
-
-It checks the room builds, the player lands on the floor, one case is created per game, looking at a case focuses it and shows the right prompt, the library and settings save and reload, duplicates are rejected, name guessing works, and launching a missing exe reports an error. It also plays the room like a person would: focuses a case and checks the HUD prompt and TV preview, taps E to launch, holds a case and checks it floats at the carry point, inserts it into the console and checks it launches and returns to its pedestal, calls a dropped case back from its pedestal, picks up and throws the mug, opens and closes the door, opens a drawer and checks the remote rides out with it, flips the light switch, sits in the chair at the right eye height, turns the radio on and off, and flips TV channels with the remote. For the scanner it builds fake install folders (Unity-style, Unreal-style with a Shipping exe and CrashReportClient, a repack with `_CommonRedist`, an empty folder) and checks the right exe is picked for each, parses sample registry output, and drives the checklist: ticked games are added, unticked ones are ignored on the next scan. Exit code 0 means it passed.
+**The cover art test** talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading.
 
 ## Structure
 
 ```
-project.godot          Engine config
-scenes/main.tscn       Entry scene (just a root node with main.gd)
-scripts/main.gd        Rooms, lounge, lights, pedestals, HUD, dialogs, scan flow, input bindings
-scripts/player.gd      First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
-scripts/build.gd       Geometry helpers (box/cylinder meshes and shapes, materials)
-scripts/game_case.gd   The game case on a pedestal (title, highlight, prompt), a Pickable
-scripts/props/         pickable, pedestal, shelf, door, drawer, light_switch, tv, tv_remote, radio, chair, console
-export_presets.cfg     Windows Desktop export (single .exe, game embedded)
-.github/workflows/     CI: strict tests, then the Windows build
-scripts/game_library.gd  games.json load/save/add/remove + name guessing
-scripts/game_launcher.gd Starts an exe in its own folder
-scripts/game_scanner.gd  Finds games in scan folders and the Windows registry
-scripts/cover_art.gd     SteamGridDB lookups, downloads and the on-disk cover cache
-scripts/sfx.gd           Sound effects synthesized in code
-scripts/launcher_settings.gd  settings.json: scan folders, ignored games, SteamGridDB key
-tests/smoke_test.gd    Headless play-through of the room, library and scanner
-tests/cover_art_test.gd  Cover art over real HTTP against the mock API
-tests/mock_sgdb.py     Stand-in SteamGridDB API server for the cover art test
-tests/run_tests.sh     Runs both
-tests/strict_warnings.cfg  Turns GDScript warnings into errors for CI
+project.godot             Engine config
+export_presets.cfg        Windows Desktop export (single .exe, game embedded)
+scenes/main.tscn          Entry scene (just a root node with main.gd)
+scripts/main.gd           Wiring: rooms, lights, shelves of games, HUD, menu, dialogs, scan and art flow
+scripts/rooms/game_room.gd  The gamer's room: shell, RGB lighting, TV wall, seating, PC corner, decor
+scripts/rooms/bedroom.gd    The bedroom: bed, dresser, nightstand, radio, lamp, window
+scripts/rooms/furniture.gd  Shared furniture: drawer units, plants, rugs, posters, lamps, small items
+scripts/player.gd         First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
+scripts/game_case.gd      A real-size game case: cover, spine, prompt (a Pickable)
+scripts/props/            pickable, shelf (ledge/bookcase), door, drawer, light_switch, tv, tv_remote,
+                          radio, chair (gaming chair/bean bag/bed), console, led_strip, pc_monitor, arcade
+scripts/build.gd          Geometry helpers (box/cylinder meshes and shapes, materials)
+scripts/game_library.gd   games.json: load/save/add/remove, recently played, name guessing
+scripts/game_launcher.gd  Starts a game in its own folder (PowerShell + ProcessStartInfo)
+scripts/game_scanner.gd   Finds games in scan folders and the Windows registry
+scripts/cover_art.gd      SteamGridDB lookups, downloads and the on-disk cover cache
+scripts/sfx.gd            Sound effects synthesized in code
+scripts/launcher_settings.gd  settings.json: scan folders, ignored games, SteamGridDB key, menu options
+tests/smoke_test.gd       Headless play-through of both rooms, the library and the scanner
+tests/cover_art_test.gd   Cover art over real HTTP against the mock API
+tests/mock_sgdb.py        Stand-in SteamGridDB API server for the cover art test
+tests/run_tests.sh        Runs both
+tests/strict_warnings.cfg Turns GDScript warnings into errors for CI
+.github/workflows/        CI: strict tests, then the Windows build
 ```
-
-The room is generated in code rather than hand-placed in the editor, so its size, colors and layout are constants at the top of `main.gd`.

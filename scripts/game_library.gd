@@ -1,7 +1,8 @@
 class_name GameLibrary
 extends RefCounted
 ## The list of games in the room, saved as JSON.
-## Each entry is {"name": String, "exe": String}.
+## Each entry is {"name": String, "exe": String} plus "last_played" (Unix time)
+## once it has been launched from the room.
 ## Lives in Godot's user folder: %APPDATA%\Godot\app_userdata\Game Room Launcher\games.json
 
 const DEFAULT_PATH := "user://games.json"
@@ -42,7 +43,10 @@ func load_games() -> bool:
 
 	for entry: Variant in data:
 		if entry is Dictionary and entry.has("name") and entry.has("exe"):
-			games.append({"name": str(entry["name"]), "exe": str(entry["exe"])})
+			var game := {"name": str(entry["name"]), "exe": str(entry["exe"])}
+			if entry.has("last_played"):
+				game["last_played"] = float(entry["last_played"])
+			games.append(game)
 	return true
 
 
@@ -75,6 +79,32 @@ func add_game(game_name: String, exe_path: String) -> bool:
 		return false
 	games.append({"name": clean_name, "exe": exe_path})
 	return save_games()
+
+
+## Remembers that a game was just launched, for the "recently played" ledges.
+func mark_played(exe_path: String, when := -1.0) -> bool:
+	var key := normalize_path(exe_path)
+	for game in games:
+		if normalize_path(game["exe"]) == key:
+			game["last_played"] = Time.get_unix_time_from_system() if when < 0.0 else when
+			return save_games()
+	return false
+
+
+## Indices into `games`: most recently played first, then never-played games
+## in the order they were added.
+func recent_order() -> Array[int]:
+	var order: Array[int] = []
+	for i in games.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var played_a := float(games[a].get("last_played", 0.0))
+		var played_b := float(games[b].get("last_played", 0.0))
+		if played_a != played_b:
+			return played_a > played_b
+		return a < b
+	)
+	return order
 
 
 func remove_game(exe_path: String) -> bool:

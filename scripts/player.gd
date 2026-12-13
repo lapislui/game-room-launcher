@@ -29,7 +29,6 @@ const MAX_PITCH_DEG := 85.0
 const INTERACT_DISTANCE := 3.0
 
 const HOLD_TO_PICK_UP := 0.35  # seconds E must be held to pick up a game case
-const HOLD_OFFSET := Vector3(0.0, -0.32, -1.15)  # where carried things float, in camera space: low and ahead
 const CARRY_STIFFNESS := 14.0
 const CARRY_MAX_SPEED := 12.0
 const CARRY_BREAK_DISTANCE := 2.5  # snagged on something this far away: let go
@@ -240,12 +239,23 @@ func _carry(_delta: float) -> void:
 		drop_held()
 		return
 	held.linear_velocity = (to_target * CARRY_STIFFNESS).limit_length(CARRY_MAX_SPEED)
-	held.angular_velocity *= 0.85
+	if held.face_camera:
+		# Turn the front towards the eyes: rotate along the shortest arc.
+		var current := held.global_basis.get_rotation_quaternion()
+		var wanted := camera.global_basis.get_rotation_quaternion()
+		var delta_rotation := (wanted * current.inverse()).normalized()
+		if delta_rotation.w < 0.0:
+			delta_rotation = -delta_rotation
+		var angle := delta_rotation.get_angle()
+		held.angular_velocity = delta_rotation.get_axis() * angle * 12.0 if angle > 0.001 else Vector3.ZERO
+	else:
+		held.angular_velocity *= 0.85
 
 
 ## World position carried things are pulled towards.
 func hold_point() -> Vector3:
-	return camera.global_transform * HOLD_OFFSET
+	var offset := held.hold_offset if held else Vector3(0.0, -0.32, -1.15)
+	return camera.global_transform * offset
 
 
 # ---------------------------------------------------------------- sitting, flashlight

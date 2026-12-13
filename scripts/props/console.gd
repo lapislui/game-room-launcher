@@ -1,7 +1,7 @@
 extends StaticBody3D
 ## The game console on the desk. Carry a game case here and press E, or throw
 ## one at it: the case slides into the slot, the game launches, and the case
-## floats back to its pedestal.
+## floats back to its shelf.
 
 signal game_inserted(case_body: Pickable)
 

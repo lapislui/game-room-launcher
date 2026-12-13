@@ -5,22 +5,23 @@ extends AnimatableBody3D
 
 const OPEN_ANGLE := 1.75  # radians, about 100 degrees
 const SWING_TIME := 0.6
-const SIZE := Vector3(0.06, 2.15, 1.18)
+var size := Vector3(0.06, 2.15, 1.18)
 
 var is_open := false
 var _tween: Tween
 
 
 ## Builds the panel and handles. Call before adding to the tree.
-func setup() -> void:
+func setup(width := 1.18, height := 2.15) -> void:
 	name = "DoorPanel"
+	size = Vector3(0.06, height, width)
 	sync_to_physics = true
-	position = Vector3(0.0, SIZE.y / 2.0, SIZE.z / 2.0)
-	var wood := Build.material(Color(0.45, 0.3, 0.2), 0.7)
-	Build.add_box(self, SIZE, Vector3.ZERO, wood)
-	var metal := Build.material(Color(0.8, 0.75, 0.6), 0.3, 0.8)
+	position = Vector3(0.0, size.y / 2.0, size.z / 2.0)
+	var wood := Build.material(Color(0.2, 0.2, 0.24), 0.6)
+	Build.add_box(self, size, Vector3.ZERO, wood)
+	var metal := Build.material(Color(0.8, 0.8, 0.82), 0.3, 0.8)
 	for side in [-1.0, 1.0]:
-		Build.add_box(self, Vector3(0.05, 0.04, 0.14), Vector3(side * 0.06, 0.0, SIZE.z / 2.0 - 0.15), metal, false)
+		Build.add_box(self, Vector3(0.05, 0.04, 0.14), Vector3(side * 0.06, 0.0, size.z / 2.0 - 0.15), metal, false)
 
 
 func _ready() -> void:

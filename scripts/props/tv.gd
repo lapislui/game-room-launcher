@@ -2,9 +2,9 @@ extends StaticBody3D
 ## A TV whose screen is a live 2D scene rendered through a SubViewport.
 ## Shows whichever game you look at, "Now playing" when one launches, and the
 ## TV remote flips through every game in the room. E turns it on and off.
+## Wall-mounted, its glow lights the room in the colour of what's on screen.
 
-const SCREEN_SIZE := Vector2(0.9, 0.52)
-const SCREEN_PIXELS := Vector2i(640, 370)
+const SCREEN_PIXELS := Vector2i(960, 540)
 const IDLE_COLOR := Color(0.12, 0.14, 0.22)
 
 var is_on := true
@@ -19,15 +19,28 @@ var _text_box: VBoxContainer
 var _top_label: Label
 var _title_label: Label
 var _screen_material: StandardMaterial3D
+var _glow: OmniLight3D
+var screen_size := Vector2(0.9, 0.52)
 
 
-## Front (+Z) is the screen. Call before adding to the tree.
-func setup() -> void:
+## Front (+Z) is the screen. Wall-mounted: the origin is the screen's centre.
+## On a foot: the origin is the bottom of the foot. Call before adding to the tree.
+func setup(size := Vector2(0.9, 0.52), wall_mounted := false) -> void:
 	name = "TV"
-	var plastic := Build.material(Color(0.06, 0.06, 0.07), 0.4)
-	Build.add_box(self, Vector3(SCREEN_SIZE.x + 0.08, SCREEN_SIZE.y + 0.08, 0.06), Vector3(0, 0.42, 0), plastic)
-	Build.add_box(self, Vector3(0.06, 0.12, 0.05), Vector3(0, 0.08, -0.01), plastic)  # neck
-	Build.add_box(self, Vector3(0.36, 0.02, 0.2), Vector3(0, 0.01, 0), plastic)  # foot
+	screen_size = size
+	var centre_y := 0.0 if wall_mounted else size.y / 2.0 + 0.16
+	var plastic := Build.material(Color(0.05, 0.05, 0.06), 0.35)
+	Build.add_box(self, Vector3(size.x + 0.05, size.y + 0.05, 0.05), Vector3(0, centre_y, 0), plastic)
+	if not wall_mounted:
+		Build.add_box(self, Vector3(0.06, 0.12, 0.05), Vector3(0, 0.08, -0.01), plastic)  # neck
+		Build.add_box(self, Vector3(0.36, 0.02, 0.2), Vector3(0, 0.01, 0), plastic)  # foot
+
+	_glow = OmniLight3D.new()
+	_glow.name = "ScreenGlow"
+	_glow.position = Vector3(0, centre_y, 0.7)
+	_glow.omni_range = maxf(3.0, size.x * 2.5)
+	_glow.light_energy = 0.7
+	add_child(_glow)
 
 	_viewport = SubViewport.new()
 	_viewport.size = SCREEN_PIXELS
@@ -49,20 +62,20 @@ func setup() -> void:
 	box.size = Vector2(SCREEN_PIXELS)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	_viewport.add_child(box)
-	_top_label = _make_label(30)
+	_top_label = _make_label(44)
 	box.add_child(_top_label)
-	_title_label = _make_label(60)
+	_title_label = _make_label(88)
 	box.add_child(_title_label)
 
 	var quad := QuadMesh.new()
-	quad.size = SCREEN_SIZE
+	quad.size = size
 	_screen_material = StandardMaterial3D.new()
 	_screen_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	quad.material = _screen_material
 	var screen := MeshInstance3D.new()
 	screen.name = "Screen"
 	screen.mesh = quad
-	screen.position = Vector3(0, 0.42, 0.031)
+	screen.position = Vector3(0, centre_y, 0.026)
 	add_child(screen)
 
 	show_idle()
@@ -93,6 +106,7 @@ func get_prompt() -> String:
 func use(_player: Node) -> void:
 	is_on = not is_on
 	Sfx.play_at(self, "click")
+	_glow.visible = is_on
 	if is_on:
 		_screen_material.albedo_color = Color.WHITE
 		_screen_material.albedo_texture = _viewport.get_texture()
@@ -131,6 +145,7 @@ func next_channel() -> void:
 func _show(top: String, title: String, color: Color, cover: Texture2D = null) -> void:
 	current_title = title
 	_background.color = color
+	_glow.light_color = color.lightened(0.35)
 	_cover_rect.texture = cover
 	_cover_rect.visible = cover != null
 	_top_label.text = top

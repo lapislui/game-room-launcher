@@ -1,41 +1,73 @@
 extends StaticBody3D
-## A bookcase for big libraries: 3 shelves of 4 smaller game cases each.
-## The first 12 games get pedestals; everything after that goes on shelves.
-## E on the shelf puts back any of its cases that were carried off.
+## Holds game cases, in one of two layouts:
+##   LEDGE     a wall-mounted picture ledge: cases stand face-out, leaning back a
+##             little, covers showing. Used for your most recently played games.
+##   BOOKCASE  a tall bookcase: cases stand spine-out side by side, ~30 per shelf.
+## E on it puts back any of its cases that were carried off.
 
-const WIDTH := 2.4
-const HEIGHT := 1.95
-const DEPTH := 0.42
-const PER_LEVEL := 4
-const CASE_SCALE := 0.6
-const BOARD_TOPS: Array[float] = [0.08, 0.72, 1.36]  # where cases stand, per level
+const LEDGE := "ledge"
+const BOOKCASE := "bookcase"
 
+const CaseSize := Vector3(0.17, 0.255, 0.024)  # game_case.gd SIZE
+
+const LEDGE_DEPTH := 0.1
+const LEDGE_SPACING := 0.24  # centre to centre, face-out
+const LEDGE_TILT := -0.14  # radians, tops lean back against the wall
+
+const BOOKCASE_HEIGHT := 1.95
+const BOOKCASE_DEPTH := 0.3
+const BOOKCASE_BOARD_TOPS: Array[float] = [0.08, 0.46, 0.84, 1.22, 1.6]
+const BOOKCASE_FILL_ORDER: Array[int] = [3, 2, 4, 1, 0]  # eye level first, the floor shelf last
+const SPINE_SPACING := 0.03  # case thickness plus a small gap
+
+var layout := LEDGE
+var width := 1.2
 var cases: Array[Pickable] = []
 
 
-static func capacity() -> int:
-	return BOARD_TOPS.size() * PER_LEVEL
+## Front (+Z) faces into the room. For a ledge the origin is the top of the
+## board; for a bookcase it's the floor. Call before adding to the tree.
+func setup(shelf_layout: String, shelf_width: float, color: Color) -> void:
+	layout = shelf_layout
+	width = shelf_width
+	var wood := Build.material(color, 0.6)
+	if layout == LEDGE:
+		Build.add_box(self, Vector3(width, 0.025, LEDGE_DEPTH), Vector3(0, -0.0125, 0), wood)
+		Build.add_box(self, Vector3(width, 0.035, 0.012), Vector3(0, 0.005, LEDGE_DEPTH / 2.0 - 0.006), wood)  # front lip
+		return
+	var side_x := width / 2.0 - 0.015
+	Build.add_box(self, Vector3(0.03, BOOKCASE_HEIGHT, BOOKCASE_DEPTH), Vector3(-side_x, BOOKCASE_HEIGHT / 2.0, 0), wood)
+	Build.add_box(self, Vector3(0.03, BOOKCASE_HEIGHT, BOOKCASE_DEPTH), Vector3(side_x, BOOKCASE_HEIGHT / 2.0, 0), wood)
+	Build.add_box(self, Vector3(width, 0.03, BOOKCASE_DEPTH), Vector3(0, BOOKCASE_HEIGHT - 0.015, 0), wood)
+	Build.add_box(self, Vector3(width, BOOKCASE_HEIGHT, 0.015), Vector3(0, BOOKCASE_HEIGHT / 2.0, -BOOKCASE_DEPTH / 2.0 + 0.0075), wood)
+	for top in BOOKCASE_BOARD_TOPS:
+		Build.add_box(self, Vector3(width - 0.06, 0.025, BOOKCASE_DEPTH - 0.015), Vector3(0, top - 0.0125, 0.0075), wood)
 
 
-## Front (+Z) faces into the room. Call before adding to the tree.
-func setup() -> void:
-	var wood := Build.material(Color(0.36, 0.25, 0.17), 0.7)
-	var side_x := WIDTH / 2.0 - 0.02
-	Build.add_box(self, Vector3(0.04, HEIGHT, DEPTH), Vector3(-side_x, HEIGHT / 2.0, 0), wood)
-	Build.add_box(self, Vector3(0.04, HEIGHT, DEPTH), Vector3(side_x, HEIGHT / 2.0, 0), wood)
-	Build.add_box(self, Vector3(WIDTH, 0.03, DEPTH), Vector3(0, HEIGHT - 0.015, 0), wood)
-	Build.add_box(self, Vector3(WIDTH, HEIGHT, 0.02), Vector3(0, HEIGHT / 2.0, -DEPTH / 2.0 + 0.01), wood)
-	for top in BOARD_TOPS:
-		Build.add_box(self, Vector3(WIDTH - 0.08, 0.03, DEPTH - 0.02), Vector3(0, top - 0.015, 0.01), wood)
+func per_row() -> int:
+	if layout == LEDGE:
+		return floori((width - 0.04) / LEDGE_SPACING)
+	return floori((width - 0.08) / SPINE_SPACING)
 
 
-## Where case number `index` (0..capacity-1) stands, in the shelf's own space.
-func slot_transform(index: int, case_height: float) -> Transform3D:
-	var level := floori(float(index) / PER_LEVEL)
-	var column := index % PER_LEVEL
-	var spacing := (WIDTH - 0.2) / PER_LEVEL
-	var x := -WIDTH / 2.0 + 0.1 + spacing * (column + 0.5)
-	return Transform3D(Basis(), Vector3(x, BOARD_TOPS[level] + case_height / 2.0 + 0.005, 0.03))
+func capacity() -> int:
+	return per_row() if layout == LEDGE else per_row() * BOOKCASE_BOARD_TOPS.size()
+
+
+## Where case number `index` stands, in the shelf's own space.
+func slot_transform(index: int) -> Transform3D:
+	var row := per_row()
+	if layout == LEDGE:
+		var x := -LEDGE_SPACING * (row - 1) / 2.0 + LEDGE_SPACING * index
+		var tilt := Basis(Vector3.RIGHT, LEDGE_TILT)
+		# Stand on the board, bottom edge against the lip, top leaning back.
+		var centre := Vector3(x, 0.0, LEDGE_DEPTH / 2.0 - 0.025) + tilt * Vector3(0, CaseSize.y / 2.0 + 0.002, -CaseSize.z / 2.0)
+		return Transform3D(tilt, centre)
+	var level := BOOKCASE_FILL_ORDER[floori(float(index) / row)]
+	var column := index % row
+	var x0 := -SPINE_SPACING * (row - 1) / 2.0
+	# Turned a quarter so the spine (the case's -X side) faces the room.
+	return Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(x0 + SPINE_SPACING * column, BOOKCASE_BOARD_TOPS[level] + CaseSize.y / 2.0 + 0.002, 0.01))
 
 
 func _ready() -> void:
@@ -55,8 +87,8 @@ func get_prompt() -> String:
 	if away.is_empty():
 		return ""
 	if away.size() == 1:
-		return "[E]  Put %s back on the shelf" % away[0].display_name
-	return "[E]  Put %d games back on the shelf" % away.size()
+		return "[E]  Put %s back" % away[0].display_name
+	return "[E]  Put %d games back" % away.size()
 
 
 func use(_player: Node) -> void:

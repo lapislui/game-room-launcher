@@ -6,6 +6,10 @@ extends RigidBody3D
 
 var display_name := "object"
 var held := false
+## Where it floats while carried, in camera space (low and ahead by default).
+var hold_offset := Vector3(0.0, -0.32, -1.15)
+## Carried things that turn their front (+Z) towards you, like a game case.
+var face_camera := false
 ## Where return_home() puts it back. Captured when it first enters the tree.
 var home_transform: Transform3D
 var _home_set := false
