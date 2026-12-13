@@ -6,7 +6,7 @@ A walkable 3D room built in Godot 4.8 that launches the PC games installed on yo
 
 - [x] Phase 1: Walkable room with physics (first-person controller, pushable crates)
 - [x] Phase 2: Game cases on pedestals, look + E to launch, in-room Add Game station, X to remove
-- [ ] Phase 3: Library: auto-scan folders, read the Windows registry
+- [x] Phase 3: Scan stand + startup check: scan folders and the Windows installed-programs list, tick what to add
 - [ ] Phase 4: Cover art from SteamGridDB on each case
 - [ ] Phase 5: Polish: shelves/arcade cabinets, sounds, settings, Windows export
 
@@ -26,6 +26,18 @@ The list is saved to `games.json` in Godot's user folder:
 %APPDATA%\Godot\app_userdata\Game Room Launcher\games.json
 ```
 
+## Scanning for installed games
+
+The blue **SCAN GAMES** stand opens the scan window. Add the folders your games live in (for example `D:/Games`): every subfolder counts as one game. Windows' installed-programs list (the registry Uninstall keys) is always checked too.
+
+For each game folder the scanner picks the most likely main exe: name closest to the folder name, shallowest, largest. It skips uninstallers, crash reporters, redistributables and anti-cheat helpers, and ignores folders such as `_CommonRedist` and Unreal's `Engine`.
+
+Results come up as a checklist. Games found in your folders are pre-ticked. Programs from the registry are pre-ticked only when their path looks like a game (contains `game` or `steamapps`), since that list also holds browsers and tools. Anything you untick, or later remove with X, is remembered and not suggested again. "Forget ignored" in the scan window resets that.
+
+A quick scan also runs in the background every time the launcher starts, and tells you when it finds something new.
+
+Scan folders and ignored games are saved to `settings.json` next to `games.json`.
+
 ## Controls
 
 | Key | Action |
@@ -34,7 +46,7 @@ The list is saved to `games.json` in Godot's user folder:
 | Mouse | Look |
 | Shift | Sprint |
 | Space | Jump |
-| E | Play the game you're looking at / use the Add Game stand |
+| E | Play the game you're looking at / use the Add Game or Scan stand |
 | X | Remove the game you're looking at from the room (it stays installed) |
 | Esc | Free the mouse |
 | Left click | Capture the mouse again |
@@ -51,18 +63,20 @@ Headless smoke test. It uses its own temporary library and never touches your re
 godot --headless --path . --script res://tests/smoke_test.gd
 ```
 
-It checks the room builds, the player lands on the floor, one case is created per game, looking at a case focuses it and shows the right prompt, the library saves, reloads, rejects duplicates and removes entries, name guessing works, and launching a missing exe reports an error. Exit code 0 means it passed.
+It checks the room builds, the player lands on the floor, one case is created per game, looking at a case focuses it and shows the right prompt, the library and settings save and reload, duplicates are rejected, name guessing works, and launching a missing exe reports an error. For the scanner it builds fake install folders (Unity-style, Unreal-style with a Shipping exe and CrashReportClient, a repack with `_CommonRedist`, an empty folder) and checks the right exe is picked for each, parses sample registry output, and drives the checklist: ticked games are added, unticked ones are ignored on the next scan. Exit code 0 means it passed.
 
 ## Structure
 
 ```
 project.godot          Engine config
 scenes/main.tscn       Entry scene (just a root node with main.gd)
-scripts/main.gd        Room, lights, pedestals, HUD, dialogs, input bindings
+scripts/main.gd        Room, lights, pedestals, HUD, dialogs, scan flow, input bindings
 scripts/player.gd      First-person controller + look-at focus ray
 scripts/game_case.gd   The game case on a pedestal (title, highlight, prompt)
 scripts/game_library.gd  games.json load/save/add/remove + name guessing
 scripts/game_launcher.gd Starts an exe in its own folder
+scripts/game_scanner.gd  Finds games in scan folders and the Windows registry
+scripts/launcher_settings.gd  settings.json: scan folders, ignored games
 tests/smoke_test.gd    Headless smoke test
 ```
 

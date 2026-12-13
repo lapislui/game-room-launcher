@@ -34,7 +34,8 @@ func load_games() -> bool:
 			return false
 		return true
 
-	var data: Variant = JSON.parse_string(text)
+	var json := JSON.new()
+	var data: Variant = json.data if json.parse(text) == OK else null
 	if not data is Array:
 		last_error = "games.json is broken, expected a list of games"
 		return false
@@ -56,9 +57,9 @@ func save_games() -> bool:
 
 
 func has_exe(exe_path: String) -> bool:
-	var key := _normalize(exe_path)
+	var key := normalize_path(exe_path)
 	for game in games:
-		if _normalize(game["exe"]) == key:
+		if normalize_path(game["exe"]) == key:
 			return true
 	return false
 
@@ -78,9 +79,9 @@ func add_game(game_name: String, exe_path: String) -> bool:
 
 func remove_game(exe_path: String) -> bool:
 	last_error = ""
-	var key := _normalize(exe_path)
+	var key := normalize_path(exe_path)
 	for i in range(games.size() - 1, -1, -1):
-		if _normalize(games[i]["exe"]) == key:
+		if normalize_path(games[i]["exe"]) == key:
 			games.remove_at(i)
 	return save_games()
 
@@ -99,5 +100,6 @@ static func suggest_name(exe_path: String) -> String:
 	return exe_path.get_file().get_basename()
 
 
-static func _normalize(exe_path: String) -> String:
-	return exe_path.replace("\\", "/").simplify_path().to_lower()
+## Comparable form of a Windows path: forward slashes, no "..", lowercase.
+static func normalize_path(file_path: String) -> String:
+	return file_path.replace("\\", "/").simplify_path().to_lower()

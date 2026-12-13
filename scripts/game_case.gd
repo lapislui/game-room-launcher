@@ -1,10 +1,12 @@
 extends StaticBody3D
 ## A game case standing on a pedestal. The player looks at it and presses E.
-## kind "game" launches exe_path, kind "add" opens the Add Game file picker.
+## kind "game" launches exe_path, "add" opens the Add Game file picker,
+## "scan" opens the Scan for games window.
 ## Its front (the +Z face) carries the title until cover art arrives in Phase 4.
 
 const KIND_GAME := "game"
 const KIND_ADD := "add"
+const KIND_SCAN := "scan"
 
 const SIZE := Vector3(0.62, 0.85, 0.1)
 const LABEL_PIXEL_SIZE := 0.0025
@@ -78,4 +80,6 @@ func set_focused(focused: bool) -> void:
 func get_prompt() -> String:
 	if kind == KIND_ADD:
 		return "[E]  Add a game"
+	if kind == KIND_SCAN:
+		return "[E]  Scan for installed games"
 	return "[E]  Play %s        [X]  Remove from room" % game_name

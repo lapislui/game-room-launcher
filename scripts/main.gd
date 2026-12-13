@@ -1,6 +1,6 @@
 extends Node3D
 ## Builds the launcher room, places a game case on a pedestal for every game
-## in the library, and handles launching, adding and removing games.
+## in the library, and handles launching, adding, removing and scanning for games.
 ## The room is generated in code so it stays easy to resize and restyle.
 
 const ROOM_SIZE := Vector3(12.0, 4.0, 12.0)  # width (x), height (y), depth (z)
@@ -12,6 +12,7 @@ const WALL_GAP := 1.0  # distance from a wall to the pedestals along it
 const PEDESTAL_HEIGHT := 0.9
 const PEDESTAL_RADIUS := 0.38
 const ADD_STATION_POS := Vector3(-2.2, 0.0, 1.6)  # front-left of the spawn, visible on first launch
+const SCAN_STATION_POS := Vector3(2.2, 0.0, 1.6)  # front-right of the spawn
 
 const PlayerScript := preload("res://scripts/player.gd")
 const GameCaseScript := preload("res://scripts/game_case.gd")
@@ -21,11 +22,15 @@ const WALL_COLOR := Color(0.78, 0.74, 0.68)
 const CEILING_COLOR := Color(0.9, 0.9, 0.9)
 const PEDESTAL_COLOR := Color(0.16, 0.16, 0.18)
 const ADD_STATION_COLOR := Color(0.2, 0.75, 0.45)
+const SCAN_STATION_COLOR := Color(0.25, 0.5, 0.9)
 
-## Overridable before the node enters the tree (the smoke test uses its own file).
+## Overridable before the node enters the tree (the smoke test uses its own files).
 var library_path := GameLibrary.DEFAULT_PATH
+var settings_path := LauncherSettings.DEFAULT_PATH
+var scan_on_startup := true
 
 var library: GameLibrary
+var settings: LauncherSettings
 var player: CharacterBody3D
 
 var _games_root: Node3D
@@ -37,6 +42,17 @@ var _name_dialog: ConfirmationDialog
 var _name_edit: LineEdit
 var _remove_dialog: ConfirmationDialog
 var _pending_exe := ""
+
+var _scan_dialog: AcceptDialog
+var _scan_folder_list: ItemList
+var _forget_button: Button
+var _folder_dialog: FileDialog
+var _results_dialog: ConfirmationDialog
+var _results_rows: VBoxContainer
+var _result_checks: Array[CheckBox] = []
+var _result_entries: Array[Dictionary] = []
+var _scan_thread: Thread
+var _scan_interactive := false
 
 
 func _ready() -> void:
@@ -51,11 +67,25 @@ func _ready() -> void:
 	library = GameLibrary.new(library_path)
 	if not library.load_games():
 		show_toast(library.last_error, true)
+	settings = LauncherSettings.new(settings_path)
+	if not settings.load_settings():
+		show_toast(settings.last_error, true)
+
 	_games_root = Node3D.new()
 	_games_root.name = "Games"
 	add_child(_games_root)
-	_build_add_station()
+	_build_station("AddStation", ADD_STATION_POS, GameCaseScript.KIND_ADD, "+ ADD GAME", ADD_STATION_COLOR)
+	_build_station("ScanStation", SCAN_STATION_POS, GameCaseScript.KIND_SCAN, "SCAN GAMES", SCAN_STATION_COLOR)
 	rebuild_games()
+
+	if scan_on_startup:
+		_start_scan(false)
+
+
+func _exit_tree() -> void:
+	if _scan_thread != null:
+		_scan_thread.wait_to_finish()
+		_scan_thread = null
 
 
 # ---------------------------------------------------------------- controls
@@ -186,12 +216,12 @@ func rebuild_games() -> void:
 		_games_root.add_child(stand)
 
 
-func _build_add_station() -> void:
-	var to_spawn := PLAYER_SPAWN - ADD_STATION_POS
+## A utility stand (Add, Scan) turned to face the spawn point.
+func _build_station(node_name: String, pos: Vector3, kind: String, title: String, color: Color) -> void:
+	var to_spawn := PLAYER_SPAWN - pos
 	var yaw := atan2(to_spawn.x, to_spawn.z)
-	var t := Transform3D(Basis(Vector3.UP, yaw), ADD_STATION_POS)
-	var stand := _make_stand("AddStation", t, GameCaseScript.KIND_ADD, "+ ADD GAME", "", ADD_STATION_COLOR)
-	add_child(stand)
+	var t := Transform3D(Basis(Vector3.UP, yaw), pos)
+	add_child(_make_stand(node_name, t, kind, title, "", color))
 
 
 ## One transform per game: along the north, west and east walls first, then
@@ -359,6 +389,87 @@ func _build_dialogs() -> void:
 	_remove_dialog.canceled.connect(_unlock_input)
 	add_child(_remove_dialog)
 
+	_build_scan_dialog()
+	_build_results_dialog()
+
+
+func _build_scan_dialog() -> void:
+	_scan_dialog = AcceptDialog.new()
+	_scan_dialog.title = "Scan for games"
+	_scan_dialog.ok_button_text = "Scan now"
+	_scan_dialog.add_cancel_button("Close")
+	_scan_dialog.confirmed.connect(_on_scan_now)
+	_scan_dialog.canceled.connect(_unlock_input)
+	add_child(_scan_dialog)
+
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(560, 0)
+	_scan_dialog.add_child(box)
+
+	var info := Label.new()
+	info.text = "Each subfolder of these folders counts as one game.\nWindows' installed-programs list is always checked too."
+	box.add_child(info)
+
+	_scan_folder_list = ItemList.new()
+	_scan_folder_list.custom_minimum_size = Vector2(0, 160)
+	box.add_child(_scan_folder_list)
+
+	var buttons := HBoxContainer.new()
+	box.add_child(buttons)
+	var add_button := Button.new()
+	add_button.text = "Add folder..."
+	add_button.pressed.connect(func() -> void: _folder_dialog.popup_centered_ratio(0.6))
+	buttons.add_child(add_button)
+	var remove_button := Button.new()
+	remove_button.text = "Remove selected"
+	remove_button.pressed.connect(_on_remove_scan_folder)
+	buttons.add_child(remove_button)
+	_forget_button = Button.new()
+	_forget_button.pressed.connect(_on_forget_ignored)
+	buttons.add_child(_forget_button)
+
+	_folder_dialog = FileDialog.new()
+	_folder_dialog.title = "Pick a folder that holds your games"
+	_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	_folder_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_folder_dialog.use_native_dialog = true
+	_folder_dialog.dir_selected.connect(_on_scan_folder_selected)
+	_scan_dialog.add_child(_folder_dialog)
+
+
+func _build_results_dialog() -> void:
+	_results_dialog = ConfirmationDialog.new()
+	_results_dialog.ok_button_text = "Add selected"
+	_results_dialog.confirmed.connect(_on_results_confirmed)
+	_results_dialog.canceled.connect(_unlock_input)
+	add_child(_results_dialog)
+
+	var box := VBoxContainer.new()
+	_results_dialog.add_child(box)
+
+	var info := Label.new()
+	info.text = "Tick the games to put in the room. Unticked ones won't be suggested again."
+	box.add_child(info)
+
+	var buttons := HBoxContainer.new()
+	box.add_child(buttons)
+	var all_button := Button.new()
+	all_button.text = "Select all"
+	all_button.pressed.connect(func() -> void: _set_all_results(true))
+	buttons.add_child(all_button)
+	var none_button := Button.new()
+	none_button.text = "Select none"
+	none_button.pressed.connect(func() -> void: _set_all_results(false))
+	buttons.add_child(none_button)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(720, 380)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	_results_rows = VBoxContainer.new()
+	_results_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_results_rows)
+
 
 func _lock_input() -> void:
 	player.input_locked = true
@@ -381,6 +492,9 @@ func _on_player_interacted(target: Node) -> void:
 		_lock_input()
 		_file_dialog.popup_centered_ratio(0.6)
 		return
+	if target.kind == GameCaseScript.KIND_SCAN:
+		_open_scan_dialog()
+		return
 
 	var error := GameLauncher.launch(target.exe_path)
 	if error.is_empty():
@@ -393,7 +507,10 @@ func _on_player_remove_requested(target: Node) -> void:
 	if target.kind != GameCaseScript.KIND_GAME:
 		return
 	_pending_exe = target.exe_path
-	_remove_dialog.dialog_text = "Remove %s from the room?\nThe game itself stays installed." % target.game_name
+	_remove_dialog.dialog_text = (
+		"Remove %s from the room?\nThe game itself stays installed, and scans won't suggest it again."
+		% target.game_name
+	)
 	_lock_input()
 	_remove_dialog.popup_centered()
 
@@ -422,11 +539,141 @@ func _on_name_confirmed() -> void:
 
 func _on_remove_confirmed() -> void:
 	if library.remove_game(_pending_exe):
+		settings.ignore([_pending_exe])
 		show_toast("Removed from the room")
 		rebuild_games()
 	else:
 		show_toast(library.last_error, true)
 	_pending_exe = ""
+	_unlock_input()
+
+
+# ---------------------------------------------------------------- scanning
+
+func _open_scan_dialog() -> void:
+	_refresh_scan_dialog()
+	_lock_input()
+	_scan_dialog.popup_centered()
+
+
+func _refresh_scan_dialog() -> void:
+	_scan_folder_list.clear()
+	for folder in settings.scan_folders:
+		_scan_folder_list.add_item(folder)
+	if settings.scan_folders.is_empty():
+		_scan_folder_list.add_item("(no folders yet, add D:/Games or wherever your games live)")
+		_scan_folder_list.set_item_disabled(0, true)
+	_forget_button.text = "Forget ignored (%d)" % settings.ignored_exes.size()
+	_forget_button.disabled = settings.ignored_exes.is_empty()
+
+
+func _on_scan_folder_selected(folder: String) -> void:
+	if not settings.add_folder(folder):
+		show_toast(settings.last_error, true)
+	_refresh_scan_dialog()
+
+
+func _on_remove_scan_folder() -> void:
+	for index in _scan_folder_list.get_selected_items():
+		if not _scan_folder_list.is_item_disabled(index):
+			settings.remove_folder(_scan_folder_list.get_item_text(index))
+	_refresh_scan_dialog()
+
+
+func _on_forget_ignored() -> void:
+	settings.clear_ignored()
+	_refresh_scan_dialog()
+
+
+func _on_scan_now() -> void:
+	_unlock_input()
+	_start_scan(true)
+
+
+## Runs the scan on a background thread so the room never freezes.
+## interactive: show progress and the checklist. Otherwise (startup check)
+## only mention it when something new turns up.
+func _start_scan(interactive: bool) -> void:
+	if _scan_thread != null:
+		if interactive:
+			show_toast("Already scanning, hang on...")
+		return
+	_scan_interactive = interactive
+	if interactive:
+		show_toast("Scanning for games...")
+	var folders: Array[String] = settings.scan_folders.duplicate()
+	_scan_thread = Thread.new()
+	_scan_thread.start(_scan_worker.bind(folders, OS.get_name() == "Windows"))
+
+
+func _scan_worker(folders: Array[String], include_registry: bool) -> void:
+	var results := GameScanner.scan(folders, include_registry)
+	_on_scan_finished.call_deferred(results)
+
+
+func _on_scan_finished(results: Array[Dictionary]) -> void:
+	if _scan_thread != null:
+		_scan_thread.wait_to_finish()
+		_scan_thread = null
+
+	var fresh: Array[Dictionary] = []
+	for entry in results:
+		if not library.has_exe(entry["exe"]) and not settings.is_ignored(entry["exe"]):
+			fresh.append(entry)
+
+	if not _scan_interactive:
+		if not fresh.is_empty():
+			show_toast("Found %d new game(s). Press E on the blue SCAN stand to add them." % fresh.size())
+		return
+	if fresh.is_empty():
+		show_toast("No new games found")
+		return
+	_show_results(fresh)
+
+
+func _show_results(entries: Array[Dictionary]) -> void:
+	for child in _results_rows.get_children():
+		_results_rows.remove_child(child)
+		child.queue_free()
+	_result_checks.clear()
+	_result_entries = entries
+
+	for entry in entries:
+		var check := CheckBox.new()
+		var origin := "folder" if entry["source"] == "folder" else "installed programs"
+		check.text = "%s   (%s, %s)" % [entry["name"], entry["exe"], origin]
+		check.button_pressed = entry["suggested"]
+		check.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		check.tooltip_text = entry["exe"]
+		check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_results_rows.add_child(check)
+		_result_checks.append(check)
+
+	_results_dialog.title = "Found %d game(s)" % entries.size()
+	_lock_input()
+	_results_dialog.popup_centered()
+
+
+func _set_all_results(ticked: bool) -> void:
+	for check in _result_checks:
+		check.button_pressed = ticked
+
+
+func _on_results_confirmed() -> void:
+	var added := 0
+	var skipped: Array[String] = []
+	for i in _result_checks.size():
+		var entry := _result_entries[i]
+		if _result_checks[i].button_pressed:
+			if library.add_game(entry["name"], entry["exe"]):
+				added += 1
+		else:
+			skipped.append(entry["exe"])
+	if not skipped.is_empty():
+		settings.ignore(skipped)
+	if added > 0:
+		rebuild_games()
+	show_toast("Added %d game(s) to the room" % added)
 	_unlock_input()
 
 
