@@ -92,6 +92,7 @@ func get_prompt() -> String:
 
 func use(_player: Node) -> void:
 	is_on = not is_on
+	Sfx.play_at(self, "click")
 	if is_on:
 		_screen_material.albedo_color = Color.WHITE
 		_screen_material.albedo_texture = _viewport.get_texture()

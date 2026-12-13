@@ -13,6 +13,13 @@ var path: String
 var scan_folders: Array[String] = []
 var ignored_exes: Array[String] = []
 var steamgriddb_api_key := ""
+
+# Esc menu options
+var mouse_sensitivity := 1.0  # multiplier
+var fov := 75.0
+var volume := 0.8  # 0..1
+var invert_y := false
+var show_hints := true
 var last_error := ""
 
 
@@ -24,6 +31,11 @@ func load_settings() -> bool:
 	scan_folders.clear()
 	ignored_exes.clear()
 	steamgriddb_api_key = ""
+	mouse_sensitivity = 1.0
+	fov = 75.0
+	volume = 0.8
+	invert_y = false
+	show_hints = true
 	last_error = ""
 	if not FileAccess.file_exists(path):
 		return true
@@ -41,6 +53,11 @@ func load_settings() -> bool:
 	for exe: Variant in data.get("ignored_exes", []):
 		ignored_exes.append(str(exe))
 	steamgriddb_api_key = str(data.get("steamgriddb_api_key", ""))
+	mouse_sensitivity = clampf(float(data.get("mouse_sensitivity", 1.0)), 0.2, 4.0)
+	fov = clampf(float(data.get("fov", 75.0)), 50.0, 110.0)
+	volume = clampf(float(data.get("volume", 0.8)), 0.0, 1.0)
+	invert_y = bool(data.get("invert_y", false))
+	show_hints = bool(data.get("show_hints", true))
 	return true
 
 
@@ -53,6 +70,11 @@ func save_settings() -> bool:
 		"scan_folders": scan_folders,
 		"ignored_exes": ignored_exes,
 		"steamgriddb_api_key": steamgriddb_api_key,
+		"mouse_sensitivity": mouse_sensitivity,
+		"fov": fov,
+		"volume": volume,
+		"invert_y": invert_y,
+		"show_hints": show_hints,
 	}
 	file.store_string(JSON.stringify(data, "\t"))
 	file.close()

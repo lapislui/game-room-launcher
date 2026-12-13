@@ -58,7 +58,10 @@ func insert(case_body: Pickable) -> void:
 	tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(case_body, "global_transform", above, 0.35)
 	tween.tween_property(case_body, "global_transform", inside, 0.3)
-	tween.tween_callback(func() -> void: game_inserted.emit(case_body))
+	tween.tween_callback(func() -> void:
+		Sfx.play_at(self, "chime")
+		game_inserted.emit(case_body)
+	)
 	tween.tween_interval(RETURN_DELAY)
 	tween.tween_callback(func() -> void:
 		case_body.return_home()

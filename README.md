@@ -1,5 +1,7 @@
 # Game Room Launcher
 
+[![Test and build](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml)
+
 A walkable 3D game room built in Godot 4.8 that launches the PC games installed on your machine. Each game stands on a pedestal as a 3D case. Walk up and press E to play, or pick the case up, carry it to the console and drop it in. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV, a radio, a chair, things to pick up and throw.
 
 ![The game room: cases with cover art, console and TV](docs/room.png)
@@ -7,6 +9,8 @@ A walkable 3D game room built in Godot 4.8 that launches the PC games installed 
 | Lounge with working drawers, radio and chair | Lights off, flashlight on |
 | --- | --- |
 | ![Lounge](docs/lounge.png) | ![Flashlight](docs/flashlight.png) |
+| **Shelves for big libraries** | **Esc menu** |
+| ![Shelves](docs/shelves.png) | ![Menu](docs/menu.png) |
 
 *Renders from the project. Cover art in these shots is placeholder posters; in use it comes from SteamGridDB.*
 
@@ -17,13 +21,19 @@ A walkable 3D game room built in Godot 4.8 that launches the PC games installed 
 - [x] Phase 3: Scan stand + startup check: scan folders and the Windows installed-programs list, tick what to add
 - [x] Phase 4: Hands-on room: carry/throw, console insert, door to a lounge, drawers, light switches, flashlight, TV, radio, chair
 - [x] Phase 5: Cover art from SteamGridDB on each case and on the TV, cached on disk
-- [ ] Phase 6: Polish: shelves/arcade cabinets, sound effects, settings, Windows export
+- [x] Phase 6: Shelves for big libraries, generated sound effects and footsteps, Esc settings menu, Windows .exe built by CI
 
-## Run it
+## Download
+
+Every push to `main` is tested and built by GitHub Actions. Grab `GameRoomLauncher.exe` from the latest run's artifacts on the [Actions tab](https://github.com/lapislui/game-room-launcher/actions), or from [Releases](https://github.com/lapislui/game-room-launcher/releases) for tagged versions. It is a single file with the game embedded; no install, no Godot needed.
+
+## Run from source
 
 1. Install Godot 4.8 (standard or .NET build, the project is pure GDScript): https://godotengine.org/download
 2. Open Godot, click Import, select this folder's `project.godot`.
 3. Press F5.
+
+To build the .exe yourself: install the 4.8 export templates (Editor > Manage Export Templates), then Project > Export > Windows Desktop. The preset is in `export_presets.cfg`.
 
 ## Adding a game
 
@@ -70,7 +80,7 @@ New games get their art as soon as they're added. Until then, or when there is n
 | Right mouse | Use what you're carrying (the TV remote changes channel) |
 | F | Flashlight |
 | X | Remove the game you're looking at from the room (it stays installed) |
-| Esc | Free the mouse (click to capture it again) |
+| Esc | Menu: mouse sensitivity, field of view, volume, invert Y, show/hide the controls bar, quit |
 
 ## The rooms
 
@@ -78,7 +88,9 @@ The main room holds the game stands, the green Add Game and blue Scan stands, an
 
 A door in the east wall leads to the lounge: a cabinet with three drawers that slide out (the TV remote is in the top one, things inside ride along), a radio on top that plays a chiptune loop generated in code, a chair you can sit in, a side table with a mug and a book, and a pile of crates. Each room has its own light switch by the door. With the lights off the flashlight is how you find your way.
 
-Everything is built in code from boxes and cylinders, no imported models, textures or audio files.
+Past twelve games, the rest go on bookcases: three shelves of four smaller cases each, along the south wall behind the spawn first, then free-standing in the middle of the room, then in the lounge. Press E on a shelf to put back any of its cases you carried off.
+
+Everything is built in code from boxes and cylinders, no imported models, textures or audio files. That includes the sound: switch clicks, the door creak and latch, drawers sliding, pick-up blips, throws, thuds when things land (louder the harder they hit), the console chime and footsteps are all synthesized from sine waves and filtered noise the first time they play.
 
 ## How launching works
 
@@ -86,7 +98,9 @@ Games are started with their own folder as the working directory, because many g
 
 ## Tests
 
-Run everything with one command (needs Python 3 for the mock API server):
+CI runs every test on each push with GDScript warnings promoted to errors (`tests/strict_warnings.cfg`), then exports the Windows build.
+
+Run everything locally with one command (needs Python 3 for the mock API server):
 
 ```
 GODOT=/path/to/godot tests/run_tests.sh
@@ -116,16 +130,20 @@ scripts/main.gd        Rooms, lounge, lights, pedestals, HUD, dialogs, scan flow
 scripts/player.gd      First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
 scripts/build.gd       Geometry helpers (box/cylinder meshes and shapes, materials)
 scripts/game_case.gd   The game case on a pedestal (title, highlight, prompt), a Pickable
-scripts/props/         pickable, pedestal, door, drawer, light_switch, tv, tv_remote, radio, chair, console
+scripts/props/         pickable, pedestal, shelf, door, drawer, light_switch, tv, tv_remote, radio, chair, console
+export_presets.cfg     Windows Desktop export (single .exe, game embedded)
+.github/workflows/     CI: strict tests, then the Windows build
 scripts/game_library.gd  games.json load/save/add/remove + name guessing
 scripts/game_launcher.gd Starts an exe in its own folder
 scripts/game_scanner.gd  Finds games in scan folders and the Windows registry
 scripts/cover_art.gd     SteamGridDB lookups, downloads and the on-disk cover cache
+scripts/sfx.gd           Sound effects synthesized in code
 scripts/launcher_settings.gd  settings.json: scan folders, ignored games, SteamGridDB key
 tests/smoke_test.gd    Headless play-through of the room, library and scanner
 tests/cover_art_test.gd  Cover art over real HTTP against the mock API
 tests/mock_sgdb.py     Stand-in SteamGridDB API server for the cover art test
 tests/run_tests.sh     Runs both
+tests/strict_warnings.cfg  Turns GDScript warnings into errors for CI
 ```
 
 The room is generated in code rather than hand-placed in the editor, so its size, colors and layout are constants at the top of `main.gd`.

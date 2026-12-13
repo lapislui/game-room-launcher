@@ -27,6 +27,7 @@ func get_prompt() -> String:
 
 
 func use(player: Node) -> void:
+	Sfx.play_at(self, "sit")
 	player.sit(self)
 
 

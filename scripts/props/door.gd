@@ -33,6 +33,7 @@ func get_prompt() -> String:
 
 func use(_player: Node) -> void:
 	is_open = not is_open
+	Sfx.play_at(self, "door_open" if is_open else "door_close")
 	var hinge := get_parent() as Node3D
 	if _tween:
 		_tween.kill()

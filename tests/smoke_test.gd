@@ -45,6 +45,7 @@ func _run() -> void:
 	_check_lights_and_flashlight()
 	_check_chair()
 	_check_radio_and_remote()
+	await _check_menu()
 
 	_check_library_roundtrip()
 	_check_launcher()
@@ -53,6 +54,7 @@ func _run() -> void:
 	_check_registry_parse()
 	_check_scan_results_flow()
 	await _check_api_key_ui()
+	await _check_shelves()
 	_finish()
 
 
@@ -123,6 +125,59 @@ func _check_api_key_ui() -> void:
 		_fail("Failed art fetch should tell the player, toast says '%s'" % _main._toast_label.text)
 
 
+# 30 games: 12 on pedestals, 18 on two shelves; a shelf calls a stray case home.
+func _check_shelves() -> void:
+	var big: Array[Dictionary] = []
+	for i in 30:
+		big.append({"name": "Shelf Game %02d" % i, "exe": "C:/Games/S%02d/s.exe" % i})
+	_main.library.games = big
+	_main.rebuild_games()
+	await _frames(10)
+
+	var games_root := _main.get_node("Games")
+	var stands := 0
+	var shelves: Array[Node] = []
+	for child in games_root.get_children():
+		if child.name.begins_with("Stand"):
+			stands += 1
+		elif child.name.begins_with("Shelf"):
+			shelves.append(child)
+	if stands != 12 or shelves.size() != 2:
+		_fail("30 games should make 12 stands and 2 shelves, got %d and %d" % [stands, shelves.size()])
+		return
+	if _main._all_cases().size() != 30:
+		_fail("Expected 30 game cases in the room, found %d" % _main._all_cases().size())
+	if _main.tv._channels.size() != 30:
+		_fail("TV remote should flip through all 30 games, has %d channels" % _main.tv._channels.size())
+
+	var shelf: Node3D = shelves[0]
+	var case_body: RigidBody3D = shelf.cases[5]
+	if case_body.case_size.y > 0.6:
+		_fail("Shelf cases should be smaller than pedestal cases")
+	if case_body.game_name != "Shelf Game 17":
+		_fail("Shelf slot 5 holds '%s', expected game 17" % case_body.game_name)
+	for c: RigidBody3D in shelf.cases:  # nothing should poke out of the shelf
+		var local := shelf.to_local(c.global_position)
+		if absf(local.x) > 1.2 or local.y < 0.0 or local.y > 1.95:
+			_fail("%s sits outside its shelf (%s)" % [c.game_name, str(local)])
+			break
+
+	_aim_at(case_body.global_position, shelf.global_basis.z, 1.3)
+	await _frames(8)
+	if _player.focused != case_body:
+		_fail("Looking at a shelf case did not focus it (focused=%s)" % str(_player.focused))
+	_player.pick_up(case_body)
+	await _frames(15)
+	_player.drop_held()
+	await _frames(60)
+	if String(shelf.get_prompt()).is_empty():
+		_fail("Shelf should offer to put the dropped case back")
+	shelf.use(_player)
+	await _seconds(0.9)
+	if not case_body.is_home():
+		_fail("Shelf E did not bring the case back")
+
+
 func _first_case() -> RigidBody3D:
 	return _main.get_node_or_null("Games/Stand0/Case") as RigidBody3D
 
@@ -172,7 +227,7 @@ func _check_room() -> void:
 		elif crate.global_position.y < 0.0:
 			_fail("Crate%d fell through the floor" % i)
 
-	for action in ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "toggle_mouse",
+	for action in ["move_forward", "move_back", "move_left", "move_right", "jump", "sprint", "menu",
 			"interact", "remove_game", "flashlight", "throw", "use_held"]:
 		if not InputMap.has_action(action):
 			_fail("Input action '%s' missing" % action)
@@ -344,6 +399,46 @@ func _check_chair() -> void:
 		_fail("E did not stand back up")
 
 
+# Esc opens the menu, changes apply live, closing saves them. The key presses go
+# through Godot's real input pipeline, so player and main.gd both see them in order.
+func _check_menu() -> void:
+	_player.input_locked = false
+	await _press_escape()
+	if not _main.is_menu_open():
+		_fail("Esc did not open the menu (or it closed again on the same press)")
+		return
+	if not _player.input_locked:
+		_fail("Menu open but the player can still move")
+	_main._menu_controls["fov"].value = 95.0
+	_main._menu_controls["sensitivity"].value = 2.0
+	_main._menu_controls["invert_y"].button_pressed = true
+	_main._menu_controls["show_hints"].button_pressed = false
+	if absf(_player.camera.fov - 95.0) > 0.01:
+		_fail("FOV slider did not apply live (camera fov %.1f)" % _player.camera.fov)
+	if not _player.invert_y or absf(_player.sensitivity_scale - 2.0) > 0.01 or _main._hint_label.visible:
+		_fail("Menu options did not reach the player/HUD")
+	await _press_escape()
+	if _main.is_menu_open() or _player.input_locked:
+		_fail("Esc did not close the menu")
+	var saved := LauncherSettings.new(TEST_SETTINGS)
+	saved.load_settings()
+	if absf(saved.fov - 95.0) > 0.01 or not saved.invert_y or saved.show_hints:
+		_fail("Menu settings were not saved (fov %.1f, invert %s, hints %s)" % [saved.fov, saved.invert_y, saved.show_hints])
+	_player.invert_y = false
+	_player.sensitivity_scale = 1.0
+
+
+func _press_escape() -> void:
+	for pressed in [true, false]:
+		var key := InputEventKey.new()
+		key.physical_keycode = KEY_ESCAPE
+		key.keycode = KEY_ESCAPE
+		key.pressed = pressed
+		Input.parse_input_event(key)
+		await process_frame
+	await process_frame
+
+
 func _check_radio_and_remote() -> void:
 	var radio := _main.get_node("Lounge/Cabinet/Radio")
 	var started := Time.get_ticks_msec()
@@ -433,21 +528,21 @@ func _check_settings_roundtrip() -> void:
 
 # Fake install folders, shaped like real games.
 func _make_fake_games() -> String:
-	var root := ProjectSettings.globalize_path(SCAN_ROOT)
-	_fake_file(root, "Hollow Knight/hollow_knight.exe", 4000)
-	_fake_file(root, "Hollow Knight/unins000.exe", 9000)
-	_fake_file(root, "Hollow Knight/UnityCrashHandler64.exe", 9000)
-	_fake_file(root, "Satisfactory/FactoryGame.exe", 300)
-	_fake_file(root, "Satisfactory/FactoryGame/Binaries/Win64/FactoryGame-Win64-Shipping.exe", 90000)
-	_fake_file(root, "Satisfactory/Engine/Binaries/Win64/CrashReportClient.exe", 90000)
-	_fake_file(root, "Tool [FitGirl Repack]/bin/x64/tool.exe", 500)
-	_fake_file(root, "Tool [FitGirl Repack]/_CommonRedist/vcredist_x64.exe", 900)
-	_fake_file(root, "Empty Folder/readme.txt", 10)
-	return root
+	var scan_dir := ProjectSettings.globalize_path(SCAN_ROOT)
+	_fake_file(scan_dir, "Hollow Knight/hollow_knight.exe", 4000)
+	_fake_file(scan_dir, "Hollow Knight/unins000.exe", 9000)
+	_fake_file(scan_dir, "Hollow Knight/UnityCrashHandler64.exe", 9000)
+	_fake_file(scan_dir, "Satisfactory/FactoryGame.exe", 300)
+	_fake_file(scan_dir, "Satisfactory/FactoryGame/Binaries/Win64/FactoryGame-Win64-Shipping.exe", 90000)
+	_fake_file(scan_dir, "Satisfactory/Engine/Binaries/Win64/CrashReportClient.exe", 90000)
+	_fake_file(scan_dir, "Tool [FitGirl Repack]/bin/x64/tool.exe", 500)
+	_fake_file(scan_dir, "Tool [FitGirl Repack]/_CommonRedist/vcredist_x64.exe", 900)
+	_fake_file(scan_dir, "Empty Folder/readme.txt", 10)
+	return scan_dir
 
 
-func _fake_file(root: String, relative: String, size: int) -> void:
-	var full := root.path_join(relative)
+func _fake_file(scan_dir: String, relative: String, size: int) -> void:
+	var full := scan_dir.path_join(relative)
 	DirAccess.make_dir_recursive_absolute(full.get_base_dir())
 	var file := FileAccess.open(full, FileAccess.WRITE)
 	var bytes := PackedByteArray()
@@ -457,8 +552,8 @@ func _fake_file(root: String, relative: String, size: int) -> void:
 
 
 func _check_folder_scan() -> void:
-	var root := _make_fake_games()
-	var folders: Array[String] = [root]
+	var scan_dir := _make_fake_games()
+	var folders: Array[String] = [scan_dir]
 	var results := GameScanner.scan(folders, false)
 	var by_name := {}
 	for r in results:
@@ -470,7 +565,7 @@ func _check_folder_scan() -> void:
 		"Tool": "Tool [FitGirl Repack]/bin/x64/tool.exe",
 	}
 	for game_name: String in expected:
-		var want := root.path_join(expected[game_name])
+		var want := scan_dir.path_join(expected[game_name])
 		if not by_name.has(game_name):
 			_fail("Folder scan missed %s (found %s)" % [game_name, str(by_name.keys())])
 		elif by_name[game_name] != want:
@@ -482,13 +577,13 @@ func _check_folder_scan() -> void:
 
 
 func _check_registry_parse() -> void:
-	var root := ProjectSettings.globalize_path(SCAN_ROOT)
-	var hk_exe := root.path_join("Hollow Knight/hollow_knight.exe").replace("/", "\\")
-	var satisfactory_dir := root.path_join("Satisfactory").replace("/", "\\")
+	var scan_dir := ProjectSettings.globalize_path(SCAN_ROOT)
+	var hk_exe := scan_dir.path_join("Hollow Knight/hollow_knight.exe").replace("/", "\\")
+	var satisfactory_dir := scan_dir.path_join("Satisfactory").replace("/", "\\")
 	var items := [
 		{"DisplayName": "Hollow Knight™", "DisplayIcon": "\"%s\",0" % hk_exe, "InstallLocation": ""},
 		{"DisplayName": "Satisfactory", "DisplayIcon": "", "InstallLocation": satisfactory_dir},
-		{"DisplayName": "Microsoft Visual C++ 2015-2022 Redistributable (x64)", "DisplayIcon": "", "InstallLocation": root},
+		{"DisplayName": "Microsoft Visual C++ 2015-2022 Redistributable (x64)", "DisplayIcon": "", "InstallLocation": scan_dir},
 		{"DisplayName": "Gone Game", "DisplayIcon": "C:\\nope\\gone.exe,0", "InstallLocation": ""},
 	]
 	var parsed := GameScanner.parse_registry_json(JSON.stringify(items))

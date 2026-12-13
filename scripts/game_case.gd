@@ -23,30 +23,35 @@ var game_name := ""
 var exe_path := ""
 var case_color := Color.WHITE
 var cover_texture: Texture2D = null
+## SIZE times the scale passed to setup(): shelf cases are smaller.
+var case_size := SIZE
 
 var _material: StandardMaterial3D
 var _title: Label3D
 var _cover: MeshInstance3D
 
 
-## Call before adding to the tree.
-func setup(case_kind: String, title: String, path: String, color: Color) -> void:
+## Call before adding to the tree. size_scale < 1 makes the smaller shelf cases.
+func setup(case_kind: String, title: String, path: String, color: Color, size_scale := 1.0) -> void:
 	kind = case_kind
 	game_name = title
 	display_name = title
 	exe_path = path
 	case_color = color
 	name = "Case"
+	case_size = SIZE * size_scale
+	if case_kind == KIND_GAME:
+		add_to_group("game_case")
 	freeze = true  # sits still on its pedestal until picked up
 	mass = 0.6
 	continuous_cd = true
 
-	add_child(Build.box_shape(SIZE))
+	add_child(Build.box_shape(case_size))
 
 	_material = Build.material(color, 0.35)
 	_material.emission = color
 	_material.emission_energy_multiplier = 0.7
-	add_child(Build.box_mesh(SIZE, _material))
+	add_child(Build.box_mesh(case_size, _material))
 
 	var label := Label3D.new()
 	_title = label
@@ -54,12 +59,12 @@ func setup(case_kind: String, title: String, path: String, color: Color) -> void
 	label.text = title
 	label.font_size = _font_size_for(title)
 	label.outline_size = 10
-	label.pixel_size = LABEL_PIXEL_SIZE
+	label.pixel_size = LABEL_PIXEL_SIZE * size_scale
 	label.width = LABEL_WIDTH_PX
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.double_sided = false
-	label.position = Vector3(0.0, 0.0, SIZE.z / 2.0 + 0.003)
+	label.position = Vector3(0.0, 0.0, case_size.z / 2.0 + 0.003)
 	add_child(label)
 
 
@@ -87,7 +92,7 @@ func set_cover(texture: Texture2D) -> void:
 		return
 	if _cover == null:
 		var quad := QuadMesh.new()
-		quad.size = Vector2(SIZE.x - 0.02, SIZE.y - 0.02)
+		quad.size = Vector2(case_size.x - 0.02 * case_size.x / SIZE.x, case_size.y - 0.02 * case_size.y / SIZE.y)
 		var mat := StandardMaterial3D.new()
 		mat.roughness = 0.45
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -95,7 +100,7 @@ func set_cover(texture: Texture2D) -> void:
 		_cover = MeshInstance3D.new()
 		_cover.name = "Cover"
 		_cover.mesh = quad
-		_cover.position = Vector3(0.0, 0.0, SIZE.z / 2.0 + 0.002)
+		_cover.position = Vector3(0.0, 0.0, case_size.z / 2.0 + 0.002)
 		add_child(_cover)
 	(_cover.mesh.material as StandardMaterial3D).albedo_texture = texture
 	_cover.visible = true

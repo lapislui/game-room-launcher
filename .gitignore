@@ -1,7 +1,6 @@
 # Godot 4 cache and imports
 .godot/
 *.import
-export_presets.cfg
 
 # Builds
 build/

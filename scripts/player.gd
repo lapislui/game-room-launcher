@@ -6,6 +6,7 @@ extends CharacterBody3D
 ##   LMB          throw what you carry
 ##   RMB          use what you carry (e.g. the TV remote)
 ##   F            flashlight
+##   Esc          settings menu
 ## The node's origin sits at the player's feet.
 
 signal focus_changed(target: Node)
@@ -13,6 +14,7 @@ signal prompt_changed(text: String)
 ## Tap E on a game case or an Add/Scan stand: main.gd handles those.
 signal interacted(target: Node)
 signal remove_requested(target: Node)
+signal menu_requested
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
@@ -32,6 +34,7 @@ const CARRY_STIFFNESS := 14.0
 const CARRY_MAX_SPEED := 12.0
 const CARRY_BREAK_DISTANCE := 2.5  # snagged on something this far away: let go
 const THROW_SPEED := 9.0
+const STEP_DISTANCE := 0.6  # metres walked per footstep sound
 
 ## Set by main.gd while a dialog is open: no looking, moving or interacting.
 var input_locked := false
@@ -39,6 +42,8 @@ var focused: Node = null
 var held: Pickable = null
 var seated_on: Node = null
 var flashlight_on := false
+var sensitivity_scale := 1.0  # from the settings menu
+var invert_y := false
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var head: Node3D
@@ -52,6 +57,7 @@ var _e_down_time := 0.0
 var _e_consumed := false
 var _e_target: Node = null
 var _last_prompt := ""
+var _step_travel := 0.0
 
 
 func _ready() -> void:
@@ -106,14 +112,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var motion := event as InputEventMouseMotion
 	if motion and captured:
-		rotate_y(-motion.relative.x * MOUSE_SENSITIVITY)
-		head.rotate_x(-motion.relative.y * MOUSE_SENSITIVITY)
+		var sensitivity := MOUSE_SENSITIVITY * sensitivity_scale
+		rotate_y(-motion.relative.x * sensitivity)
+		head.rotate_x(motion.relative.y * sensitivity * (1.0 if invert_y else -1.0))
 		var limit := deg_to_rad(MAX_PITCH_DEG)
 		head.rotation.x = clampf(head.rotation.x, -limit, limit)
 		return
 
-	if event.is_action_pressed("toggle_mouse"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if captured else Input.MOUSE_MODE_CAPTURED
+	if event.is_action_pressed("menu"):
+		get_viewport().set_input_as_handled()  # or main.gd would see this Esc and close the menu again
+		menu_requested.emit()
 		return
 
 	var click := event as InputEventMouseButton
@@ -185,6 +193,7 @@ func pick_up(body: Pickable) -> void:
 		return
 	held = body
 	body.on_picked_up(self)
+	Sfx.play_at(body, "pickup", -6.0)
 	_ray.add_exception(body)
 	if body.has_method("set_focused"):
 		body.set_focused(false)
@@ -202,6 +211,7 @@ func throw_held() -> void:
 	_release_held()
 	if body:
 		body.linear_velocity = -camera.global_basis.z * THROW_SPEED + velocity * 0.5
+		Sfx.play_at(self, "throw", -8.0)
 
 
 ## Let go without any push. main.gd calls this before rebuilding the room.
@@ -299,6 +309,7 @@ func _move(delta: float) -> void:
 
 	move_and_slide()
 	_push_rigid_bodies()
+	_footsteps()
 
 
 ## Drop the current focus, e.g. before main.gd rebuilds the game cases.
@@ -353,6 +364,15 @@ func _update_prompt() -> void:
 	if text != _last_prompt:
 		_last_prompt = text
 		prompt_changed.emit(text)
+
+
+func _footsteps() -> void:
+	if not is_on_floor():
+		return
+	_step_travel += Vector2(velocity.x, velocity.z).length() * get_physics_process_delta_time()
+	if _step_travel >= STEP_DISTANCE:
+		_step_travel = 0.0
+		Sfx.play_at(self, "step", -14.0)
 
 
 func _push_rigid_bodies() -> void:

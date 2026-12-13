@@ -41,6 +41,7 @@ func get_prompt() -> String:
 
 func use(_player: Node) -> void:
 	is_on = not is_on
+	Sfx.play_at(self, "click")
 	_led_material.emission_energy_multiplier = 2.5 if is_on else 0.0
 	if is_on:
 		if player.stream == null:

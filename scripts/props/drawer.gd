@@ -40,6 +40,7 @@ func get_prompt() -> String:
 
 func use(_player: Node) -> void:
 	is_open = not is_open
+	Sfx.play_at(self, "drawer", -4.0)
 	for item in contents:
 		if is_instance_valid(item):
 			item.sleeping = false

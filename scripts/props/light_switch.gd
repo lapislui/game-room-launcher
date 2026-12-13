@@ -30,6 +30,7 @@ func get_prompt() -> String:
 func use(_player: Node) -> void:
 	is_on = not is_on
 	_update_lever()
+	Sfx.play_at(self, "click")
 	toggled.emit(light_group, is_on)
 
 

@@ -1,0 +1,57 @@
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.8"
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to attach the .exe to a release when a v* tag is pushed
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot ${{ env.GODOT_VERSION }}
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+          chmod +x godot
+
+      - name: Run tests (script warnings count as errors)
+        run: |
+          cp tests/strict_warnings.cfg override.cfg
+          GODOT=./godot tests/run_tests.sh
+          rm override.cfg
+
+      - name: Install Windows export templates
+        run: |
+          curl -sSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          unzip -q -j templates.tpz templates/version.txt templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/windows_release_x86_64_console.exe templates/windows_debug_x86_64_console.exe -d "$dest"
+          rm templates.tpz
+
+      - name: Export Windows build
+        run: |
+          mkdir -p build
+          ./godot --headless --path . --export-release "Windows Desktop" build/GameRoomLauncher.exe
+          test -s build/GameRoomLauncher.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GameRoomLauncher-windows
+          path: build/GameRoomLauncher.exe
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/GameRoomLauncher.exe

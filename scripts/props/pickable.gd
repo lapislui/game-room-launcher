@@ -13,9 +13,18 @@ var _saved_gravity := 1.0
 var _saved_angular_damp := 0.0
 
 
+const IMPACT_SPEED := 1.5  # m/s; slower touches are silent
+
+var _last_impact_ms := 0
+
+
 func _ready() -> void:
 	add_to_group("interactable")
 	add_to_group("pickable")
+	# Thud when it lands or hits a wall.
+	contact_monitor = true
+	max_contacts_reported = 2
+	body_entered.connect(_on_body_entered)
 	if not _home_set:
 		home_transform = global_transform
 		_home_set = true
@@ -68,6 +77,16 @@ func return_home(duration := 0.6) -> void:
 	tween.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(self, "global_transform", home_transform, duration)
+
+
+func _on_body_entered(_other: Node) -> void:
+	var speed := linear_velocity.length()
+	var now := Time.get_ticks_msec()
+	if speed < IMPACT_SPEED or held or freeze or now - _last_impact_ms < 120:
+		return
+	_last_impact_ms = now
+	var loudness := clampf(remap(speed, IMPACT_SPEED, 8.0, -18.0, 0.0), -18.0, 0.0)
+	Sfx.play_at(self, "thud", loudness, clampf(1.6 - mass * 0.25, 0.7, 1.5))
 
 
 func _physics_process(_delta: float) -> void:

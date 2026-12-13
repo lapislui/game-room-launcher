@@ -35,6 +35,7 @@ const RadioScript := preload("res://scripts/props/radio.gd")
 const ChairScript := preload("res://scripts/props/chair.gd")
 const ConsoleScript := preload("res://scripts/props/console.gd")
 const TVRemoteScript := preload("res://scripts/props/tv_remote.gd")
+const ShelfScript := preload("res://scripts/props/shelf.gd")
 
 const FLOOR_COLOR := Color(0.32, 0.24, 0.18)
 const WALL_COLOR := Color(0.78, 0.74, 0.68)
@@ -66,6 +67,9 @@ var _games_root: Node3D
 var _prompt_label: Label
 var _toast_label: Label
 var _toast_tween: Tween
+var _hint_label: Label
+var _menu: PanelContainer
+var _menu_controls := {}
 var _file_dialog: FileDialog
 var _name_dialog: ConfirmationDialog
 var _name_edit: LineEdit
@@ -101,6 +105,8 @@ func _ready() -> void:
 	settings = LauncherSettings.new(settings_path)
 	if not settings.load_settings():
 		show_toast(settings.last_error, true)
+	_build_menu()
+	_apply_settings()
 
 	cover_art = CoverArt.new()
 	cover_art.name = "CoverArt"
@@ -141,7 +147,7 @@ func _setup_input_map() -> void:
 		"move_right": [KEY_D, KEY_RIGHT],
 		"jump": [KEY_SPACE],
 		"sprint": [KEY_SHIFT],
-		"toggle_mouse": [KEY_ESCAPE],
+		"menu": [KEY_ESCAPE],
 		"interact": [KEY_E],
 		"remove_game": [KEY_X],
 		"flashlight": [KEY_F],
@@ -425,6 +431,7 @@ func _spawn_player() -> void:
 	player.prompt_changed.connect(func(text: String) -> void: _prompt_label.text = text)
 	player.interacted.connect(_on_player_interacted)
 	player.remove_requested.connect(_on_player_remove_requested)
+	player.menu_requested.connect(_open_menu)
 
 
 # ---------------------------------------------------------------- game stands
@@ -437,32 +444,85 @@ func rebuild_games() -> void:
 		_games_root.remove_child(child)
 		child.queue_free()
 
-	var slots := _stand_slots(library.games.size())
-	for i in library.games.size():
+	# The first games get a pedestal each, the rest go on shelves.
+	var slots := _stand_slots()
+	var on_pedestals := mini(library.games.size(), slots.size())
+	for i in on_pedestals:
 		var game: Dictionary = library.games[i]
 		var color := _color_for(game["name"])
 		var stand := _make_stand("Stand%d" % i, slots[i], GameCaseScript.KIND_GAME, game["name"], game["exe"], color)
-		var cover := cover_art.cached_texture(game["exe"])
-		if cover:
-			stand.get_node("Case").set_cover(cover)
+		_apply_cached_cover(stand.get_node("Case"))
 		_games_root.add_child(stand)
+
+	var shelf: StaticBody3D = null
+	for j in library.games.size() - on_pedestals:
+		var slot := j % ShelfScript.capacity()
+		if slot == 0:
+			shelf = ShelfScript.new()
+			var shelf_index := floori(float(j) / ShelfScript.capacity())
+			shelf.name = "Shelf%d" % shelf_index
+			shelf.setup()
+			shelf.transform = _shelf_transform(shelf_index)
+			_games_root.add_child(shelf)
+		var game: Dictionary = library.games[on_pedestals + j]
+		var case_body: Pickable = GameCaseScript.new()
+		case_body.setup(GameCaseScript.KIND_GAME, game["name"], game["exe"], _color_for(game["name"]), ShelfScript.CASE_SCALE)
+		case_body.name = "Case%d" % slot
+		case_body.transform = shelf.slot_transform(slot, case_body.case_size.y)
+		_apply_cached_cover(case_body)
+		shelf.add_child(case_body)
+		shelf.cases.append(case_body)
 	_refresh_tv_channels()
+
+
+func _apply_cached_cover(case_body: Node) -> void:
+	var cover := cover_art.cached_texture(case_body.exe_path)
+	if cover:
+		case_body.set_cover(cover)
+
+
+## Shelf units: along the south wall behind the spawn first, then free-standing
+## rows across the middle of the room facing the spawn, then the lounge.
+func _shelf_transform(index: int) -> Transform3D:
+	var wall_z := ROOM_SIZE.z / 2.0 - ShelfScript.DEPTH / 2.0 - 0.02
+	var spots: Array[Transform3D] = [
+		Transform3D(Basis(Vector3.UP, PI), Vector3(-3.6, 0.0, wall_z)),
+		Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.0, wall_z)),
+		Transform3D(Basis(Vector3.UP, PI), Vector3(3.6, 0.0, wall_z)),
+		Transform3D(Basis(), Vector3(-1.7, 0.0, -1.2)),
+		Transform3D(Basis(), Vector3(1.7, 0.0, -1.2)),
+		Transform3D(Basis(), Vector3(-1.7, 0.0, -2.8)),
+		Transform3D(Basis(), Vector3(1.7, 0.0, -2.8)),
+		Transform3D(Basis(), Vector3(LOUNGE_CENTER.x - 1.25, 0.0, LOUNGE_CENTER.z - LOUNGE_SIZE.z / 2.0 + ShelfScript.DEPTH / 2.0 + 0.02)),
+		Transform3D(Basis(), Vector3(LOUNGE_CENTER.x + 1.25, 0.0, LOUNGE_CENTER.z - LOUNGE_SIZE.z / 2.0 + ShelfScript.DEPTH / 2.0 + 0.02)),
+	]
+	if index < spots.size():
+		return spots[index]
+	# Very big libraries: keep adding rows in the middle of the room.
+	var extra := index - spots.size()
+	return Transform3D(Basis(), Vector3(-1.7 + 3.4 * (extra % 2), 0.0, -4.0 - 1.4 * floori(extra / 2.0)))
+
+
+## Every game case in the room, on pedestals and shelves.
+func _all_cases() -> Array[Node]:
+	var found: Array[Node] = []
+	for case_body in get_tree().get_nodes_in_group("game_case"):
+		if _games_root.is_ancestor_of(case_body):
+			found.append(case_body)
+	return found
 
 
 func _refresh_tv_channels() -> void:
 	var channels: Array[Dictionary] = []
-	for stand in _games_root.get_children():
-		var case_body := stand.get_node_or_null("Case")
-		if case_body and not stand.is_queued_for_deletion():
-			channels.append({"name": case_body.game_name, "color": case_body.case_color, "cover": case_body.cover_texture})
+	for case_body in _all_cases():
+		channels.append({"name": case_body.game_name, "color": case_body.case_color, "cover": case_body.cover_texture})
 	tv.set_channels(channels)
 
 
 func _case_for_exe(exe_path: String) -> Node:
 	var key := GameLibrary.normalize_path(exe_path)
-	for stand in _games_root.get_children():
-		var case_body := stand.get_node_or_null("Case")
-		if case_body and GameLibrary.normalize_path(case_body.exe_path) == key:
+	for case_body in _all_cases():
+		if GameLibrary.normalize_path(case_body.exe_path) == key:
 			return case_body
 	return null
 
@@ -473,9 +533,9 @@ func _build_station(node_name: String, pos: Vector3, kind: String, title: String
 	add_child(_make_stand(node_name, t, kind, title, "", color))
 
 
-## One transform per game: along the north, west and east walls first, then
-## rows across the middle. Each stand's front (+Z) faces into the room.
-func _stand_slots(count: int) -> Array[Transform3D]:
+## Pedestal spots along the north, west and east walls. Each stand's front (+Z)
+## faces into the room. Games beyond these go on shelves.
+func _stand_slots() -> Array[Transform3D]:
 	var slots: Array[Transform3D] = []
 	var half_w := ROOM_SIZE.x / 2.0 - WALL_GAP
 	var half_d := ROOM_SIZE.z / 2.0 - WALL_GAP
@@ -491,13 +551,6 @@ func _stand_slots(count: int) -> Array[Transform3D]:
 		slots.append(Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(half_w, 0.0, z)))
 		z += STAND_SPACING
 
-	var row_z := -half_d + STAND_SPACING * 1.5
-	while slots.size() < count:  # overflow rows in the middle, facing the spawn
-		x = -STAND_SPACING * 1.5
-		while x <= STAND_SPACING * 1.5 + 0.001 and slots.size() < count:
-			slots.append(Transform3D(Basis(), Vector3(x, 0.0, row_z)))
-			x += STAND_SPACING
-		row_z += STAND_SPACING
 	return slots
 
 
@@ -562,9 +615,10 @@ func _build_hud() -> void:
 	center.add_child(crosshair)
 
 	var hint := Label.new()
+	_hint_label = hint
 	hint.text = (
 		"WASD move   Shift sprint   Space jump   E use / hold E pick up   LMB throw   "
-		+ "RMB use held item   F flashlight   X remove   Esc free mouse"
+		+ "RMB use held item   F flashlight   X remove   Esc menu"
 	)
 	hint.position = Vector2(16, 12)
 	hint.modulate = Color(1, 1, 1, 0.85)
@@ -611,6 +665,154 @@ func show_toast(text: String, is_error := false) -> void:
 	_toast_tween = create_tween()
 	_toast_tween.tween_interval(3.0)
 	_toast_tween.tween_property(_toast_label, "modulate:a", 0.0, 0.6)
+
+
+# ---------------------------------------------------------------- Esc menu
+
+func _build_menu() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "Menu"
+	layer.layer = 5
+	add_child(layer)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu = PanelContainer.new()
+	_menu.custom_minimum_size = Vector2(440, 0)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.09, 0.09, 0.12, 1.0)
+	panel_style.border_color = Color(1, 1, 1, 0.12)
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(10)
+	_menu.add_theme_stylebox_override("panel", panel_style)
+	center.add_child(_menu)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(dim)
+	root.add_child(center)
+	layer.add_child(root)
+	root.visible = false
+	_menu.set_meta("root", root)
+
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 22)
+	_menu.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	margin.add_child(box)
+
+	var title := Label.new()
+	title.text = "Paused"
+	title.add_theme_font_size_override("font_size", 30)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+
+	_menu_controls["sensitivity"] = _menu_slider(box, "Mouse sensitivity", 0.2, 4.0, 0.05, "%.2fx")
+	_menu_controls["fov"] = _menu_slider(box, "Field of view", 50.0, 110.0, 1.0, "%d°")
+	_menu_controls["volume"] = _menu_slider(box, "Volume", 0.0, 1.0, 0.01, "%.0f%%", 100.0)
+	_menu_controls["invert_y"] = _menu_check(box, "Invert mouse Y")
+	_menu_controls["show_hints"] = _menu_check(box, "Show controls at the top")
+
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 16)
+	box.add_child(buttons)
+	var resume := Button.new()
+	resume.text = "Resume"
+	resume.custom_minimum_size = Vector2(140, 40)
+	resume.pressed.connect(_close_menu)
+	buttons.add_child(resume)
+	var quit_button := Button.new()
+	quit_button.text = "Quit launcher"
+	quit_button.custom_minimum_size = Vector2(140, 40)
+	quit_button.pressed.connect(func() -> void: get_tree().quit())
+	buttons.add_child(quit_button)
+
+
+func _menu_slider(box: VBoxContainer, text: String, min_value: float, max_value: float, step: float, fmt: String, display_scale := 1.0) -> HSlider:
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(170, 0)
+	row.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = min_value
+	slider.max_value = max_value
+	slider.step = step
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(slider)
+	var value_label := Label.new()
+	value_label.custom_minimum_size = Vector2(60, 0)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(value_label)
+	slider.value_changed.connect(func(value: float) -> void:
+		value_label.text = fmt % (value * display_scale)
+		_read_menu()
+	)
+	return slider
+
+
+func _menu_check(box: VBoxContainer, text: String) -> CheckButton:
+	var check := CheckButton.new()
+	check.text = text
+	check.toggled.connect(func(_on: bool) -> void: _read_menu())
+	box.add_child(check)
+	return check
+
+
+func is_menu_open() -> bool:
+	return _menu.get_meta("root").visible
+
+
+func _open_menu() -> void:
+	_menu_controls["sensitivity"].set_value_no_signal(settings.mouse_sensitivity)
+	_menu_controls["fov"].set_value_no_signal(settings.fov)
+	_menu_controls["volume"].set_value_no_signal(settings.volume)
+	for key in ["sensitivity", "fov", "volume"]:
+		_menu_controls[key].value_changed.emit(_menu_controls[key].value)  # refresh the number labels
+	_menu_controls["invert_y"].set_pressed_no_signal(settings.invert_y)
+	_menu_controls["show_hints"].set_pressed_no_signal(settings.show_hints)
+	_menu.get_meta("root").visible = true
+	_lock_input()
+
+
+func _close_menu() -> void:
+	_menu.get_meta("root").visible = false
+	if not settings.save_settings():
+		show_toast(settings.last_error, true)
+	_unlock_input()
+
+
+# Live preview: every change applies immediately, saved when the menu closes.
+func _read_menu() -> void:
+	if not is_menu_open():
+		return
+	settings.mouse_sensitivity = _menu_controls["sensitivity"].value
+	settings.fov = _menu_controls["fov"].value
+	settings.volume = _menu_controls["volume"].value
+	settings.invert_y = _menu_controls["invert_y"].button_pressed
+	settings.show_hints = _menu_controls["show_hints"].button_pressed
+	_apply_settings()
+
+
+func _apply_settings() -> void:
+	player.sensitivity_scale = settings.mouse_sensitivity
+	player.invert_y = settings.invert_y
+	player.camera.fov = settings.fov
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(settings.volume, 0.0001)))
+	_hint_label.visible = settings.show_hints
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if is_menu_open() and event.is_action_pressed("menu"):
+		_close_menu()
+		get_viewport().set_input_as_handled()
 
 
 # ---------------------------------------------------------------- dialogs
