@@ -4,15 +4,16 @@ extends Pickable
 ##                or throw it in), X removes it from the room.
 ##   kind "add":  tap E opens the Add Game file picker.
 ##   kind "scan": tap E opens the Scan for games window.
-## Its front (the +Z face) carries the title until cover art arrives.
+## Its front (the +Z face) shows the game's cover art from SteamGridDB, or the
+## title in big letters until art arrives (or if there is none).
 
 const KIND_GAME := "game"
 const KIND_ADD := "add"
 const KIND_SCAN := "scan"
 
-const SIZE := Vector3(0.62, 0.85, 0.1)
+const SIZE := Vector3(0.58, 0.87, 0.1)  # 2:3 front, the shape of SteamGridDB's 600x900 art
 const LABEL_PIXEL_SIZE := 0.0025
-const LABEL_WIDTH_PX := (0.62 - 0.08) / 0.0025  # case width minus a margin, in label pixels
+const LABEL_WIDTH_PX := (0.58 - 0.08) / 0.0025  # case width minus a margin, in label pixels
 const MAX_FONT_SIZE := 48
 const MIN_FONT_SIZE := 20
 const AVG_GLYPH_WIDTH := 0.6  # average glyph width as a fraction of font size
@@ -21,8 +22,11 @@ var kind := KIND_GAME
 var game_name := ""
 var exe_path := ""
 var case_color := Color.WHITE
+var cover_texture: Texture2D = null
 
 var _material: StandardMaterial3D
+var _title: Label3D
+var _cover: MeshInstance3D
 
 
 ## Call before adding to the tree.
@@ -45,6 +49,7 @@ func setup(case_kind: String, title: String, path: String, color: Color) -> void
 	add_child(Build.box_mesh(SIZE, _material))
 
 	var label := Label3D.new()
+	_title = label
 	label.name = "Title"
 	label.text = title
 	label.font_size = _font_size_for(title)
@@ -70,6 +75,31 @@ static func _font_size_for(title: String) -> int:
 		longest = maxi(longest, word.length())
 	var fit := int(LABEL_WIDTH_PX / (longest * AVG_GLYPH_WIDTH))
 	return clampi(fit, MIN_FONT_SIZE, MAX_FONT_SIZE)
+
+
+## Puts cover art on the front face (and hides the title text). null removes it.
+func set_cover(texture: Texture2D) -> void:
+	cover_texture = texture
+	if texture == null:
+		if _cover:
+			_cover.visible = false
+		_title.visible = true
+		return
+	if _cover == null:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(SIZE.x - 0.02, SIZE.y - 0.02)
+		var mat := StandardMaterial3D.new()
+		mat.roughness = 0.45
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		quad.material = mat
+		_cover = MeshInstance3D.new()
+		_cover.name = "Cover"
+		_cover.mesh = quad
+		_cover.position = Vector3(0.0, 0.0, SIZE.z / 2.0 + 0.002)
+		add_child(_cover)
+	(_cover.mesh.material as StandardMaterial3D).albedo_texture = texture
+	_cover.visible = true
+	_title.visible = false
 
 
 func set_focused(focused: bool) -> void:

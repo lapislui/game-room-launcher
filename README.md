@@ -2,13 +2,21 @@
 
 A walkable 3D game room built in Godot 4.8 that launches the PC games installed on your machine. Each game stands on a pedestal as a 3D case. Walk up and press E to play, or pick the case up, carry it to the console and drop it in. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV, a radio, a chair, things to pick up and throw.
 
+![The game room: cases with cover art, console and TV](docs/room.png)
+
+| Lounge with working drawers, radio and chair | Lights off, flashlight on |
+| --- | --- |
+| ![Lounge](docs/lounge.png) | ![Flashlight](docs/flashlight.png) |
+
+*Renders from the project. Cover art in these shots is placeholder posters; in use it comes from SteamGridDB.*
+
 ## Status
 
 - [x] Phase 1: Walkable room with physics (first-person controller, pushable crates)
 - [x] Phase 2: Game cases on pedestals, look + E to launch, in-room Add Game station, X to remove
 - [x] Phase 3: Scan stand + startup check: scan folders and the Windows installed-programs list, tick what to add
 - [x] Phase 4: Hands-on room: carry/throw, console insert, door to a lounge, drawers, light switches, flashlight, TV, radio, chair
-- [ ] Phase 5: Cover art from SteamGridDB on each case
+- [x] Phase 5: Cover art from SteamGridDB on each case and on the TV, cached on disk
 - [ ] Phase 6: Polish: shelves/arcade cabinets, sound effects, settings, Windows export
 
 ## Run it
@@ -38,6 +46,14 @@ Results come up as a checklist. Games found in your folders are pre-ticked. Prog
 A quick scan also runs in the background every time the launcher starts, and tells you when it finds something new.
 
 Scan folders and ignored games are saved to `settings.json` next to `games.json`.
+
+## Cover art
+
+Each case shows the game's box art from [SteamGridDB](https://www.steamgriddb.com). Get a free API key from your SteamGridDB profile (Preferences > API), then open the blue Scan stand, paste it into the Cover art field and press Save key. The key is stored in `settings.json` in Godot's user folder, never in the project. Setting the `SGDB_API_KEY` environment variable works too.
+
+For every game the launcher searches SteamGridDB by name, takes the best match, asks for a static 600x900 grid (any size if there is none), downloads it and saves it as a PNG under `covers/` next to `games.json`. Each game is looked up once: art is cached, and games SteamGridDB doesn't know are remembered so they aren't asked about again. Network or key problems are not remembered, so those games are retried next start. "Re-download all art" in the Scan window starts over.
+
+New games get their art as soon as they're added. Until then, or when there is none, the case shows the title in big letters.
 
 ## Controls
 
@@ -70,10 +86,23 @@ Games are started with their own folder as the working directory, because many g
 
 ## Tests
 
-Headless smoke test. It uses its own temporary library and never touches your real `games.json`:
+Run everything with one command (needs Python 3 for the mock API server):
+
+```
+GODOT=/path/to/godot tests/run_tests.sh
+```
+
+Or one at a time. The headless smoke test uses its own temporary library and never touches your real `games.json`:
 
 ```
 godot --headless --path . --script res://tests/smoke_test.gd
+```
+
+The cover art test talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading:
+
+```
+python3 tests/mock_sgdb.py 8765 &
+MOCK_SGDB=http://127.0.0.1:8765/api/v2 godot --headless --path . --script res://tests/cover_art_test.gd
 ```
 
 It checks the room builds, the player lands on the floor, one case is created per game, looking at a case focuses it and shows the right prompt, the library and settings save and reload, duplicates are rejected, name guessing works, and launching a missing exe reports an error. It also plays the room like a person would: focuses a case and checks the HUD prompt and TV preview, taps E to launch, holds a case and checks it floats at the carry point, inserts it into the console and checks it launches and returns to its pedestal, calls a dropped case back from its pedestal, picks up and throws the mug, opens and closes the door, opens a drawer and checks the remote rides out with it, flips the light switch, sits in the chair at the right eye height, turns the radio on and off, and flips TV channels with the remote. For the scanner it builds fake install folders (Unity-style, Unreal-style with a Shipping exe and CrashReportClient, a repack with `_CommonRedist`, an empty folder) and checks the right exe is picked for each, parses sample registry output, and drives the checklist: ticked games are added, unticked ones are ignored on the next scan. Exit code 0 means it passed.
@@ -91,8 +120,12 @@ scripts/props/         pickable, pedestal, door, drawer, light_switch, tv, tv_re
 scripts/game_library.gd  games.json load/save/add/remove + name guessing
 scripts/game_launcher.gd Starts an exe in its own folder
 scripts/game_scanner.gd  Finds games in scan folders and the Windows registry
-scripts/launcher_settings.gd  settings.json: scan folders, ignored games
-tests/smoke_test.gd    Headless smoke test
+scripts/cover_art.gd     SteamGridDB lookups, downloads and the on-disk cover cache
+scripts/launcher_settings.gd  settings.json: scan folders, ignored games, SteamGridDB key
+tests/smoke_test.gd    Headless play-through of the room, library and scanner
+tests/cover_art_test.gd  Cover art over real HTTP against the mock API
+tests/mock_sgdb.py     Stand-in SteamGridDB API server for the cover art test
+tests/run_tests.sh     Runs both
 ```
 
 The room is generated in code rather than hand-placed in the editor, so its size, colors and layout are constants at the top of `main.gd`.

@@ -11,6 +11,7 @@ const TEST_LIBRARY_2 := "user://test_games_roundtrip.json"
 const TEST_SETTINGS := "user://test_settings.json"
 const TEST_SETTINGS_2 := "user://test_settings_roundtrip.json"
 const SCAN_ROOT := "user://scan_test"
+const TEST_COVERS := "user://test_covers"
 
 var _main: Node3D
 var _player: CharacterBody3D
@@ -23,14 +24,18 @@ func _initialize() -> void:
 
 func _run() -> void:
 	_write_test_library()
+	_write_test_cover_cache()
 	_main = load("res://scenes/main.tscn").instantiate()
 	_main.library_path = TEST_LIBRARY
 	_main.settings_path = TEST_SETTINGS
+	_main.cover_cache_dir = TEST_COVERS
+	_main.cover_api_url = "http://127.0.0.1:1/api/v2"  # never touch the real API from tests
 	root.add_child(_main)
 	_player = _main.get_node("Player")
 	await _frames(90)
 
 	_check_room()
+	_check_covers()
 	await _check_focus_and_tap()
 	await _check_carry_and_console()
 	await _check_pedestal_return()
@@ -47,6 +52,7 @@ func _run() -> void:
 	_check_folder_scan()
 	_check_registry_parse()
 	_check_scan_results_flow()
+	await _check_api_key_ui()
 	_finish()
 
 
@@ -67,6 +73,54 @@ func _write_test_library() -> void:
 	var file := FileAccess.open(TEST_LIBRARY, FileAccess.WRITE)
 	file.store_string(JSON.stringify(games))
 	file.close()
+
+
+# A cached cover for Test Game One only, as if SteamGridDB had been asked before.
+func _write_test_cover_cache() -> void:
+	_remove_dir(ProjectSettings.globalize_path(TEST_COVERS))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TEST_COVERS))
+	var image := Image.create(60, 90, false, Image.FORMAT_RGB8)
+	image.fill(Color(0.8, 0.2, 0.2))
+	image.save_png(ProjectSettings.globalize_path(TEST_COVERS.path_join("one.png")))
+	var index := {
+		GameLibrary.normalize_path("C:/Games/Test Game One/game.exe"): {"file": "one.png", "game_id": 1},
+		GameLibrary.normalize_path("C:/Games/[Repack] Two/bin/two.exe"): {"missing": true},
+	}
+	var file := FileAccess.open(TEST_COVERS.path_join("index.json"), FileAccess.WRITE)
+	file.store_string(JSON.stringify(index))
+	file.close()
+
+
+func _check_covers() -> void:
+	var one := _first_case()
+	var two := _main.get_node_or_null("Games/Stand1/Case")
+	if one == null or two == null:
+		return
+	if one.cover_texture == null:
+		_fail("Cached cover was not put on Test Game One's case")
+	elif one.get_node("Title").visible or not one.get_node("Cover").visible:
+		_fail("A case with art should show the art, not the title text")
+	if two.cover_texture != null or not two.get_node("Title").visible:
+		_fail("A case without art should show its title")
+
+
+func _check_api_key_ui() -> void:
+	_main._refresh_scan_dialog()
+	if not String(_main._art_status.text).begins_with("No key yet"):
+		_fail("Art status without a key says '%s'" % _main._art_status.text)
+	_main._key_edit.text = "  my-test-key  "
+	_main._on_save_key()
+	var reloaded := LauncherSettings.new(TEST_SETTINGS)
+	reloaded.load_settings()
+	if reloaded.get_api_key() != "my-test-key":
+		_fail("API key was not saved to settings.json (got '%s')" % reloaded.get_api_key())
+	if _main.cover_art.api_key != "my-test-key":
+		_fail("Saving the key did not hand it to the cover art service")
+	var result: Array = await _main.cover_art.batch_finished  # unreachable test URL: should fail, not crash
+	if result[2] == 0:
+		_fail("Unreachable API should be reported as failed")
+	if not String(_main._toast_label.text).begins_with("Cover art:"):
+		_fail("Failed art fetch should tell the player, toast says '%s'" % _main._toast_label.text)
 
 
 func _first_case() -> RigidBody3D:
@@ -136,6 +190,8 @@ func _check_focus_and_tap() -> void:
 		_fail("HUD prompt is '%s', expected play + hold hints" % prompt)
 	if _main.tv.current_title != "Test Game One":
 		_fail("TV should preview the focused game, shows '%s'" % _main.tv.current_title)
+	if _main.tv._cover_rect.texture == null:
+		_fail("TV should show the focused game's cover art")
 
 	_player._tap(case_body)  # tap E
 	if not String(_main._toast_label.text).begins_with("File not found"):
@@ -499,6 +555,7 @@ func _finish() -> void:
 	for path in [TEST_LIBRARY, TEST_LIBRARY_2, TEST_SETTINGS, TEST_SETTINGS_2]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	_remove_dir(ProjectSettings.globalize_path(SCAN_ROOT))
+	_remove_dir(ProjectSettings.globalize_path(TEST_COVERS))
 	if _failures.is_empty():
 		print("SMOKE TEST PASSED")
 		quit(0)

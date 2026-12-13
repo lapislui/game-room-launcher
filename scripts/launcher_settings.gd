@@ -3,12 +3,16 @@ extends RefCounted
 ## Launcher settings saved as JSON next to games.json:
 ##   scan_folders  folders the scanner looks through (each subfolder = one game)
 ##   ignored_exes  games you unticked or removed, so scans stop suggesting them
+##   steamgriddb_api_key  for cover art; the SGDB_API_KEY environment variable works too
+## This file lives in Godot's user folder, outside the project, so the key never
+## ends up in the repository.
 
 const DEFAULT_PATH := "user://settings.json"
 
 var path: String
 var scan_folders: Array[String] = []
 var ignored_exes: Array[String] = []
+var steamgriddb_api_key := ""
 var last_error := ""
 
 
@@ -19,6 +23,7 @@ func _init(file_path: String = DEFAULT_PATH) -> void:
 func load_settings() -> bool:
 	scan_folders.clear()
 	ignored_exes.clear()
+	steamgriddb_api_key = ""
 	last_error = ""
 	if not FileAccess.file_exists(path):
 		return true
@@ -35,6 +40,7 @@ func load_settings() -> bool:
 		scan_folders.append(str(folder))
 	for exe: Variant in data.get("ignored_exes", []):
 		ignored_exes.append(str(exe))
+	steamgriddb_api_key = str(data.get("steamgriddb_api_key", ""))
 	return true
 
 
@@ -43,7 +49,11 @@ func save_settings() -> bool:
 	if file == null:
 		last_error = "Could not write %s (error %d)" % [path, FileAccess.get_open_error()]
 		return false
-	var data := {"scan_folders": scan_folders, "ignored_exes": ignored_exes}
+	var data := {
+		"scan_folders": scan_folders,
+		"ignored_exes": ignored_exes,
+		"steamgriddb_api_key": steamgriddb_api_key,
+	}
 	file.store_string(JSON.stringify(data, "\t"))
 	file.close()
 	return true
@@ -79,6 +89,18 @@ func ignore(exe_paths: Array[String]) -> bool:
 	for exe in exe_paths:
 		if not is_ignored(exe):
 			ignored_exes.append(exe)
+	return save_settings()
+
+
+## The key from settings.json, or the SGDB_API_KEY environment variable.
+func get_api_key() -> String:
+	if not steamgriddb_api_key.strip_edges().is_empty():
+		return steamgriddb_api_key.strip_edges()
+	return OS.get_environment("SGDB_API_KEY").strip_edges()
+
+
+func set_api_key(key: String) -> bool:
+	steamgriddb_api_key = key.strip_edges()
 	return save_settings()
 
 

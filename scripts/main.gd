@@ -49,9 +49,12 @@ const LOUNGE_WALL_COLOR := Color(0.62, 0.7, 0.66)
 var library_path := GameLibrary.DEFAULT_PATH
 var settings_path := LauncherSettings.DEFAULT_PATH
 var scan_on_startup := true
+var cover_cache_dir := CoverArt.CACHE_DIR
+var cover_api_url := CoverArt.BASE_URL
 
 var library: GameLibrary
 var settings: LauncherSettings
+var cover_art: CoverArt
 var player: CharacterBody3D
 var tv: StaticBody3D
 var console: StaticBody3D
@@ -72,6 +75,8 @@ var _pending_exe := ""
 var _scan_dialog: AcceptDialog
 var _scan_folder_list: ItemList
 var _forget_button: Button
+var _key_edit: LineEdit
+var _art_status: Label
 var _folder_dialog: FileDialog
 var _results_dialog: ConfirmationDialog
 var _results_rows: VBoxContainer
@@ -97,12 +102,23 @@ func _ready() -> void:
 	if not settings.load_settings():
 		show_toast(settings.last_error, true)
 
+	cover_art = CoverArt.new()
+	cover_art.name = "CoverArt"
+	cover_art.cache_dir = cover_cache_dir
+	cover_art.base_url = cover_api_url
+	cover_art.api_key = settings.get_api_key()
+	cover_art.art_ready.connect(_on_art_ready)
+	cover_art.progress.connect(_on_art_progress)
+	cover_art.batch_finished.connect(_on_art_finished)
+	add_child(cover_art)
+
 	_games_root = Node3D.new()
 	_games_root.name = "Games"
 	add_child(_games_root)
 	_build_station("AddStation", ADD_STATION_POS, GameCaseScript.KIND_ADD, "+ ADD GAME", ADD_STATION_COLOR)
 	_build_station("ScanStation", SCAN_STATION_POS, GameCaseScript.KIND_SCAN, "SCAN GAMES", SCAN_STATION_COLOR)
 	rebuild_games()
+	cover_art.fetch_missing(library.games)
 
 	if scan_on_startup:
 		_start_scan(false)
@@ -421,15 +437,34 @@ func rebuild_games() -> void:
 		_games_root.remove_child(child)
 		child.queue_free()
 
-	var channels: Array[Dictionary] = []
 	var slots := _stand_slots(library.games.size())
 	for i in library.games.size():
 		var game: Dictionary = library.games[i]
 		var color := _color_for(game["name"])
 		var stand := _make_stand("Stand%d" % i, slots[i], GameCaseScript.KIND_GAME, game["name"], game["exe"], color)
+		var cover := cover_art.cached_texture(game["exe"])
+		if cover:
+			stand.get_node("Case").set_cover(cover)
 		_games_root.add_child(stand)
-		channels.append({"name": game["name"], "color": color})
+	_refresh_tv_channels()
+
+
+func _refresh_tv_channels() -> void:
+	var channels: Array[Dictionary] = []
+	for stand in _games_root.get_children():
+		var case_body := stand.get_node_or_null("Case")
+		if case_body and not stand.is_queued_for_deletion():
+			channels.append({"name": case_body.game_name, "color": case_body.case_color, "cover": case_body.cover_texture})
 	tv.set_channels(channels)
+
+
+func _case_for_exe(exe_path: String) -> Node:
+	var key := GameLibrary.normalize_path(exe_path)
+	for stand in _games_root.get_children():
+		var case_body := stand.get_node_or_null("Case")
+		if case_body and GameLibrary.normalize_path(case_body.exe_path) == key:
+			return case_body
+	return null
 
 
 ## A utility stand (Add, Scan) turned to face the spawn point.
@@ -648,6 +683,29 @@ func _build_scan_dialog() -> void:
 	_forget_button.pressed.connect(_on_forget_ignored)
 	buttons.add_child(_forget_button)
 
+	box.add_child(HSeparator.new())
+	var art_title := Label.new()
+	art_title.text = "Cover art from SteamGridDB (free key: steamgriddb.com > Preferences > API)"
+	box.add_child(art_title)
+	var key_row := HBoxContainer.new()
+	box.add_child(key_row)
+	_key_edit = LineEdit.new()
+	_key_edit.secret = true
+	_key_edit.placeholder_text = "Paste your SteamGridDB API key"
+	_key_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	key_row.add_child(_key_edit)
+	var save_key := Button.new()
+	save_key.text = "Save key"
+	save_key.pressed.connect(_on_save_key)
+	key_row.add_child(save_key)
+	var refresh_art := Button.new()
+	refresh_art.text = "Re-download all art"
+	refresh_art.pressed.connect(_on_refresh_art)
+	key_row.add_child(refresh_art)
+	_art_status = Label.new()
+	_art_status.modulate = Color(1, 1, 1, 0.75)
+	box.add_child(_art_status)
+
 	_folder_dialog = FileDialog.new()
 	_folder_dialog.title = "Pick a folder that holds your games"
 	_folder_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
@@ -705,7 +763,7 @@ func _unlock_input() -> void:
 
 func _on_player_focus_changed(target: Node) -> void:
 	if target and target.get("kind") == GameCaseScript.KIND_GAME:
-		tv.preview(target.game_name, target.case_color)
+		tv.preview(target.game_name, target.case_color, target.cover_texture)
 
 
 func _on_player_interacted(target: Node) -> void:
@@ -725,7 +783,7 @@ func _launch_case(case_body: Node) -> void:
 	var error := GameLauncher.launch(case_body.exe_path)
 	if error.is_empty():
 		show_toast("Launching %s..." % case_body.game_name)
-		tv.now_playing(case_body.game_name, case_body.case_color)
+		tv.now_playing(case_body.game_name, case_body.case_color, case_body.cover_texture)
 	else:
 		show_toast(error, true)
 
@@ -758,6 +816,7 @@ func _on_name_confirmed() -> void:
 	if library.add_game(_name_edit.text, _pending_exe):
 		show_toast("Added %s" % _name_edit.text.strip_edges())
 		rebuild_games()
+		cover_art.fetch_missing(library.games)
 	else:
 		show_toast(library.last_error, true)
 	_pending_exe = ""
@@ -773,6 +832,35 @@ func _on_remove_confirmed() -> void:
 		show_toast(library.last_error, true)
 	_pending_exe = ""
 	_unlock_input()
+
+
+# ---------------------------------------------------------------- cover art
+
+func _on_art_ready(exe_path: String, texture: Texture2D) -> void:
+	var case_body := _case_for_exe(exe_path)
+	if case_body == null:
+		return
+	case_body.set_cover(texture)
+	if player.focused == case_body:
+		tv.preview(case_body.game_name, case_body.case_color, texture)
+	_refresh_tv_channels()
+
+
+func _on_art_progress(done: int, total: int) -> void:
+	if total > 1:
+		show_toast("Cover art %d/%d..." % [done, total])
+
+
+func _on_art_finished(found: int, missing: int, failed: int) -> void:
+	if failed > 0 and not cover_art.last_error.is_empty():
+		show_toast("Cover art: %s" % cover_art.last_error, true)
+	elif found + missing > 0:
+		var text := "Cover art: %d found" % found
+		if missing > 0:
+			text += ", %d not on SteamGridDB" % missing
+		show_toast(text)
+	if _scan_dialog.visible:
+		_update_art_status()
 
 
 # ---------------------------------------------------------------- scanning
@@ -792,6 +880,37 @@ func _refresh_scan_dialog() -> void:
 		_scan_folder_list.set_item_disabled(0, true)
 	_forget_button.text = "Forget ignored (%d)" % settings.ignored_exes.size()
 	_forget_button.disabled = settings.ignored_exes.is_empty()
+	_key_edit.text = settings.steamgriddb_api_key
+	_update_art_status()
+
+
+func _update_art_status() -> void:
+	if not cover_art.has_key():
+		_art_status.text = "No key yet: cases show their titles instead of art."
+	elif cover_art.is_busy():
+		_art_status.text = "Downloading cover art..."
+	else:
+		var with_art := 0
+		for game in library.games:
+			if cover_art.cached_texture(game["exe"]) != null:
+				with_art += 1
+		_art_status.text = "%d of %d games have cover art." % [with_art, library.games.size()]
+
+
+func _on_save_key() -> void:
+	settings.set_api_key(_key_edit.text)
+	cover_art.api_key = settings.get_api_key()
+	var queued := cover_art.fetch_missing(library.games)
+	show_toast("Key saved, fetching art for %d game(s)..." % queued if queued > 0 else "Key saved")
+	_update_art_status()
+
+
+func _on_refresh_art() -> void:
+	if not cover_art.has_key():
+		show_toast("Paste your SteamGridDB API key first", true)
+		return
+	cover_art.refetch(library.games)
+	_update_art_status()
 
 
 func _on_scan_folder_selected(folder: String) -> void:
@@ -900,5 +1019,6 @@ func _on_results_confirmed() -> void:
 		settings.ignore(skipped)
 	if added > 0:
 		rebuild_games()
+		cover_art.fetch_missing(library.games)
 	show_toast("Added %d game(s) to the room" % added)
 	_unlock_input()

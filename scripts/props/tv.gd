@@ -14,6 +14,8 @@ var _channel := -1
 
 var _viewport: SubViewport
 var _background: ColorRect
+var _cover_rect: TextureRect
+var _text_box: VBoxContainer
 var _top_label: Label
 var _title_label: Label
 var _screen_material: StandardMaterial3D
@@ -36,7 +38,14 @@ func setup() -> void:
 	_background.size = Vector2(SCREEN_PIXELS)
 	_viewport.add_child(_background)
 
+	_cover_rect = TextureRect.new()
+	_cover_rect.size = Vector2(SCREEN_PIXELS)
+	_cover_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_cover_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_viewport.add_child(_cover_rect)
+
 	var box := VBoxContainer.new()
+	_text_box = box
 	box.size = Vector2(SCREEN_PIXELS)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	_viewport.add_child(box)
@@ -100,12 +109,12 @@ func show_idle() -> void:
 	_show("GAME ROOM", "Look at a game", IDLE_COLOR)
 
 
-func preview(title: String, color: Color) -> void:
-	_show("", title, color.darkened(0.35))
+func preview(title: String, color: Color, cover: Texture2D = null) -> void:
+	_show("", title, color.darkened(0.35), cover)
 
 
-func now_playing(title: String, color: Color) -> void:
-	_show("NOW PLAYING", title, color.darkened(0.2))
+func now_playing(title: String, color: Color, cover: Texture2D = null) -> void:
+	_show("NOW PLAYING", title, color.darkened(0.2), cover)
 
 
 func next_channel() -> void:
@@ -114,12 +123,18 @@ func next_channel() -> void:
 		return
 	_channel = (_channel + 1) % _channels.size()
 	var game: Dictionary = _channels[_channel]
-	_show("CH %d" % (_channel + 1), game["name"], Color(game["color"]).darkened(0.35))
+	_show("CH %d" % (_channel + 1), game["name"], Color(game["color"]).darkened(0.35), game.get("cover"))
 
 
-func _show(top: String, title: String, color: Color) -> void:
+## With cover art, the art carries the title, so the big title text is hidden.
+func _show(top: String, title: String, color: Color, cover: Texture2D = null) -> void:
 	current_title = title
 	_background.color = color
+	_cover_rect.texture = cover
+	_cover_rect.visible = cover != null
 	_top_label.text = top
 	_top_label.visible = not top.is_empty()
 	_title_label.text = title
+	_title_label.visible = cover == null
+	# Over cover art, "NOW PLAYING" / "CH 2" sits at the top instead of across the art.
+	_text_box.alignment = BoxContainer.ALIGNMENT_BEGIN if cover else BoxContainer.ALIGNMENT_CENTER
