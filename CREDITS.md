@@ -9,7 +9,6 @@ Every texture and model in `assets/` comes from [Poly Haven](https://polyhaven.c
 - [dark_brick_wall](https://polyhaven.com/a/dark_brick_wall)
 - [dark_wood](https://polyhaven.com/a/dark_wood)
 - [flamed_black_veneer](https://polyhaven.com/a/flamed_black_veneer)
-- [grey_plaster_02](https://polyhaven.com/a/grey_plaster_02)
 - [herringbone_parquet](https://polyhaven.com/a/herringbone_parquet)
 - [knitted_fleece](https://polyhaven.com/a/knitted_fleece)
 - [laminate_floor_02](https://polyhaven.com/a/laminate_floor_02)
@@ -20,6 +19,8 @@ Every texture and model in `assets/` comes from [Poly Haven](https://polyhaven.c
 - [velour_velvet](https://polyhaven.com/a/velour_velvet)
 - [wool_boucle](https://polyhaven.com/a/wool_boucle)
 
+- `stucco_grey` is [white_plaster_rough_02](https://polyhaven.com/a/white_plaster_rough_02), turned grey (desaturated, contrast raised)
+
 ## Models (1k glTF)
 
 - [alarm_clock_01](https://polyhaven.com/a/alarm_clock_01)
@@ -29,7 +30,6 @@ Every texture and model in `assets/` comes from [Poly Haven](https://polyhaven.c
 - [dartboard](https://polyhaven.com/a/dartboard)
 - [desk_lamp_arm_01](https://polyhaven.com/a/desk_lamp_arm_01)
 - [gaming_console](https://polyhaven.com/a/gaming_console)
-- [hanging_picture_frame_01](https://polyhaven.com/a/hanging_picture_frame_01)
 - [modern_ceiling_lamp_01](https://polyhaven.com/a/modern_ceiling_lamp_01)
 - [modern_coffee_table_01](https://polyhaven.com/a/modern_coffee_table_01)
 - [potted_plant_01](https://polyhaven.com/a/potted_plant_01)

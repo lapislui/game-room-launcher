@@ -148,28 +148,30 @@ func _build_lighting() -> void:
 	main.name = "CeilingLight"
 	main.position = Vector3(0, SIZE.y - 0.3, 0)
 	main.omni_range = 9.0
-	main.light_energy = 1.0
+	main.light_energy = 0.85  # the neon and LEDs do most of the lighting
 	main.light_color = Color(1.0, 0.93, 0.85)
 	main.shadow_enabled = true
+	main.light_cull_mask = 1  # not the bedroom: through the doorway it made a hot spot on its floor
 	main.add_to_group(LIGHTS)
 	add_child(main)
 
-	# RGB strips along the top of every wall, each wall starting at another
-	# point on the colour wheel.
+	# LED strips along the top of every wall, each wall its own colour (cyan
+	# left, purple right, magenta over the brick), washing the wall below.
 	var y := SIZE.y - 0.06
 	var hx := SIZE.x / 2.0 - 0.03
 	var hz := SIZE.z / 2.0 - 0.03
 	var strips := [
-		[Vector3(0, y, -hz), 0.0, SIZE.x, true],
-		[Vector3(hx, y, 0), -PI / 2.0, SIZE.z, false],
-		[Vector3(0, y, hz), PI, SIZE.x, true],
-		[Vector3(-hx, y, 0), PI / 2.0, SIZE.z, false],
+		[Vector3(0, y, -hz), 0.0, SIZE.x, Color(1.0, 0.22, 0.85), 1.5],
+		[Vector3(hx, y, 0), -PI / 2.0, SIZE.z, Color(0.62, 0.18, 1.0), 1.5],
+		[Vector3(0, y, hz), PI, SIZE.x, Color(0.55, 0.3, 1.0), 0.6],  # behind you: quieter
+		[Vector3(-hx, y, 0), PI / 2.0, SIZE.z, Color(0.1, 0.72, 1.0), 1.5],
 	]
 	for i in strips.size():
 		var spec: Array = strips[i]
 		var strip: MeshInstance3D = LedStripScript.new()
 		strip.name = "LedStrip%d" % i
-		strip.setup(spec[2], i * 0.25, spec[3])
+		strip.setup(spec[2], i * 0.25, true, spec[3], spec[4], 1)  # layer 1 only: not the bedroom
+		strip.brightness = 4.0
 		strip.position = spec[0]
 		strip.rotation.y = spec[1]
 		add_child(strip)
@@ -189,7 +191,7 @@ func _build_tv_wall() -> void:
 	add_child(stand)
 	var under_glow: MeshInstance3D = LedStripScript.new()
 	under_glow.name = "StandGlow"
-	under_glow.setup(2.0, 0.5)
+	under_glow.setup(2.0, 0.5, false, Color(0.55, 0.25, 1.0))
 	under_glow.position = Vector3(0, 0.04, wall_z + 0.47)
 	add_child(under_glow)
 	var top := 0.5
@@ -205,10 +207,25 @@ func _build_tv_wall() -> void:
 	add_child(tv)
 	var backlight: MeshInstance3D = LedStripScript.new()  # bias lighting behind the TV
 	backlight.name = "TVBacklight"
-	backlight.setup(1.9, 0.75)
+	backlight.setup(1.9, 0.75, false, Color(0.3, 0.45, 1.0))
 	backlight.position = Vector3(0, 2.05, wall_z + 0.012)
 	backlight.brightness = 5.0
 	add_child(backlight)
+
+	# Stand dressing: a soundbar, two little plants and a candle.
+	Build.add_box(self, Vector3(0.8, 0.07, 0.09), Vector3(0.35, top + 0.035, wall_z + 0.36), Materials.surface("metal", Color(0.12, 0.12, 0.13)))
+	for x in [-0.98, 0.98]:
+		Furniture.plant(self, Vector3(x, top, wall_z + 0.26), "potted_plant_04", 0.0, false)
+	var candle_pos := Vector3(0.88, top, wall_z + 0.4)
+	add_child(Build.cylinder_mesh(0.03, 0.07, Build.material(Color(0.95, 0.92, 0.85), 0.6), candle_pos + Vector3(0, 0.035, 0)))
+	add_child(Build.box_mesh(Vector3(0.008, 0.02, 0.008), Build.glow_material(Color(1.0, 0.6, 0.2), 4.0), candle_pos + Vector3(0, 0.08, 0)))
+	var flame := OmniLight3D.new()
+	flame.name = "CandleLight"
+	flame.position = candle_pos + Vector3(0, 0.12, 0.02)
+	flame.light_color = Color(1.0, 0.55, 0.2)
+	flame.light_energy = 0.5
+	flame.omni_range = 1.2
+	add_child(flame)
 
 	# Neon sign above the TV.
 	var neon := Label3D.new()
@@ -217,14 +234,16 @@ func _build_tv_wall() -> void:
 	neon.font_size = 140
 	neon.pixel_size = 0.0035
 	neon.outline_size = 0
-	neon.modulate = Color(3.0, 0.9, 3.4)  # over 1.0 so the glow effect picks it up
+	neon.modulate = Color(1.25, 0.42, 1.5)  # a touch over 1.0: glows without washing out to white
+	neon.outline_size = 22
+	neon.outline_modulate = Color(0.85, 0.1, 1.0, 0.45)  # the tube's halo
 	neon.shaded = false
 	neon.position = Vector3(0, 2.55, wall_z + 0.02)
 	add_child(neon)
 	var neon_light := OmniLight3D.new()
 	neon_light.light_color = Color(0.95, 0.35, 1.0)
-	neon_light.light_energy = 0.8
-	neon_light.omni_range = 3.5
+	neon_light.light_energy = 1.8
+	neon_light.omni_range = 4.0
 	neon_light.position = Vector3(0, 2.5, wall_z + 0.4)
 	add_child(neon_light)
 
@@ -246,11 +265,12 @@ func _build_tv_wall() -> void:
 # ---------------------------------------------------------------- seating
 
 func _build_seating() -> void:
-	Furniture.rug(self, Vector3(0, 0, -1.9), Vector2(3.4, 2.6), Materials.surface("velvet", Color(0.42, 0.28, 0.62)), Color(0.08, 0.06, 0.12))
+	Furniture.rug(self, Vector3(0, 0, -1.9), Vector2(3.4, 2.6), Materials.surface("velvet", Color(0.5, 0.16, 0.72)), Color(0.05, 0.03, 0.08))
 
 	var sofa: StaticBody3D = ChairScript.new()
 	sofa.name = "Sofa"
 	sofa.setup(ChairScript.SOFA, ACCENT)
+	Materials.tint_model(sofa, Color(0.3, 0.28, 0.3))  # brown leather to black
 	sofa.position = Vector3(0, 0, -0.85)
 	sofa.rotation.y = PI  # facing the TV
 	add_child(sofa)
@@ -264,6 +284,7 @@ func _build_seating() -> void:
 	var pendant := Materials.model("modern_ceiling_lamp_01")
 	pendant.position = Vector3(0, SIZE.y - 0.82, -0.75)  # cord partly hidden in the ceiling
 	Materials.no_shadows(pendant)  # it hangs right under the ceiling light
+	Materials.tint_model(pendant, Color.WHITE, 0.25)  # a soft glow, not a glare reflected in every floor
 	add_child(pendant)
 	var pendant_light := OmniLight3D.new()
 	pendant_light.name = "PendantLight"
@@ -271,12 +292,13 @@ func _build_seating() -> void:
 	pendant_light.light_color = Color(1.0, 0.82, 0.6)
 	pendant_light.light_energy = 0.7
 	pendant_light.omni_range = 3.0
+	pendant_light.light_cull_mask = 1
 	pendant_light.add_to_group(LIGHTS)
 	add_child(pendant_light)
 
 	var beanbag: StaticBody3D = ChairScript.new()
 	beanbag.name = "BeanBag"
-	beanbag.setup(ChairScript.BEANBAG, Color(0.35, 0.85, 0.9))
+	beanbag.setup(ChairScript.BEANBAG, Color(0.5, 0.32, 1.0))
 	beanbag.position = Vector3(-1.75, 0, -1.6)
 	beanbag.rotation.y = PI - 0.5
 	add_child(beanbag)
@@ -299,7 +321,8 @@ func _build_pc_corner() -> void:
 	add_child(desk)
 	var desk_glow: MeshInstance3D = LedStripScript.new()
 	desk_glow.name = "DeskGlow"
-	desk_glow.setup(1.4, 0.15)
+	desk_glow.setup(1.4, 0.15, false, Color(0.5, 0.3, 1.0))
+	desk_glow.brightness = 5.0
 	desk_glow.position = Vector3(west + 0.76, 0.7, desk_z)
 	desk_glow.rotation.y = PI / 2.0
 	add_child(desk_glow)
@@ -319,11 +342,22 @@ func _build_pc_corner() -> void:
 	tower.rotation.y = PI / 2.0
 	Build.add_box(tower, Vector3(0.22, 0.46, 0.45), Vector3(0, 0.23, 0), Materials.surface("metal"))
 	Build.add_box(tower, Vector3(0.005, 0.36, 0.35), Vector3(0.112, 0.25, 0), Build.glow_material(ACCENT_2, 1.4), false)
+	# RGB fans behind the glass side panel.
+	for spec in [[0.34, Color(0.2, 0.8, 1.0)], [0.15, Color(1.0, 0.25, 0.85)]]:
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.055
+		ring.outer_radius = 0.07
+		ring.material = Build.glow_material(spec[1], 3.0)
+		var fan := MeshInstance3D.new()
+		fan.mesh = ring
+		fan.position = Vector3(0.116, spec[0], 0.0)
+		fan.rotation.z = PI / 2.0
+		tower.add_child(fan)
 	add_child(tower)
 
 	var desk_chair: StaticBody3D = ChairScript.new()
 	desk_chair.name = "DeskChair"
-	desk_chair.setup(ChairScript.GAMING, ACCENT_2)
+	desk_chair.setup(ChairScript.GAMING, Color(0.8, 0.08, 0.12))
 	desk_chair.position = Vector3(west + 1.25, 0, desk_z)
 	desk_chair.rotation.y = -PI / 2.0  # facing the monitor
 	add_child(desk_chair)
@@ -343,9 +377,9 @@ func _build_pc_corner() -> void:
 	var desk_light := OmniLight3D.new()  # the arm lamp's glow on the desk
 	desk_light.name = "DeskLampLight"
 	desk_light.position = Vector3(west + 0.5, 1.25, desk_z + 0.35)
-	desk_light.light_color = Color(1.0, 0.88, 0.7)
-	desk_light.light_energy = 0.6
-	desk_light.omni_range = 1.8
+	desk_light.light_color = Color(1.0, 0.62, 0.3)
+	desk_light.light_energy = 1.6
+	desk_light.omni_range = 2.6
 	desk_light.add_to_group(LIGHTS)
 	add_child(desk_light)
 

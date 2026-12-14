@@ -34,6 +34,16 @@ func setup(shelf_layout: String, shelf_width: float, color: Color) -> void:
 	if layout == LEDGE:
 		Build.add_box(self, Vector3(width, 0.025, LEDGE_DEPTH), Vector3(0, -0.0125, 0), wood)
 		Build.add_box(self, Vector3(width, 0.035, 0.012), Vector3(0, 0.005, LEDGE_DEPTH / 2.0 - 0.006), wood)  # front lip
+		# Warm LED tape under the ledge, glowing down the wall.
+		var warm := Color(1.0, 0.55, 0.22)
+		Build.add_box(self, Vector3(width - 0.06, 0.006, 0.012), Vector3(0, -0.028, 0.0), Build.glow_material(warm, 3.0), false)
+		var under := OmniLight3D.new()
+		under.name = "UnderLight"
+		under.light_color = warm
+		under.light_energy = 0.9
+		under.omni_range = 1.1
+		under.position = Vector3(0, -0.08, 0.02)
+		add_child(under)
 		return
 	var side_x := width / 2.0 - 0.015
 	Build.add_box(self, Vector3(0.03, BOOKCASE_HEIGHT, BOOKCASE_DEPTH), Vector3(-side_x, BOOKCASE_HEIGHT / 2.0, 0), wood)

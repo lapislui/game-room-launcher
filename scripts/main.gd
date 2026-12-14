@@ -157,11 +157,30 @@ func _build_environment() -> void:
 	_env.background_mode = Environment.BG_COLOR
 	_env.background_color = Color(0.02, 0.02, 0.04)
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color(0.55, 0.5, 0.7)
-	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.ambient_light_color = Color(0.5, 0.42, 0.7)
+	_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	_env.tonemap_exposure = 1.15
 	_env.glow_enabled = true
-	_env.glow_intensity = 0.9
-	_env.glow_bloom = 0.08
+	_env.glow_intensity = 1.0
+	_env.glow_strength = 1.1
+	_env.glow_bloom = 0.04
+	_env.glow_hdr_threshold = 1.0
+	_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	for level in 7:
+		_env.set_glow_level(level, level >= 2 and level <= 5)
+	# Reflections of the neon and LEDs in the glossy floors.
+	_env.ssr_enabled = true
+	_env.ssr_max_steps = 64
+	_env.ssr_fade_in = 0.15
+	_env.ssr_fade_out = 2.0
+	_env.ssr_depth_tolerance = 0.3
+	# Coloured light bouncing off walls and floor.
+	_env.ssil_enabled = true
+	_env.ssil_radius = 4.0
+	_env.ssil_intensity = 1.2
+	_env.adjustment_enabled = true
+	_env.adjustment_saturation = 1.05
+	_env.adjustment_contrast = 1.08
 	# Contact shadows in corners, under furniture and in texture crevices.
 	_env.ssao_enabled = true
 	_env.ssao_radius = 1.2
@@ -211,7 +230,7 @@ func _apply_ambient() -> void:
 		if _lights_on[group_name]:
 			on_count += 1
 	# The RGB strips, TV and monitor keep glowing, so even "off" isn't pitch black.
-	_env.ambient_light_energy = 0.1 + 0.16 * on_count
+	_env.ambient_light_energy = 0.08 + 0.1 * on_count
 
 
 func _spawn_player() -> void:

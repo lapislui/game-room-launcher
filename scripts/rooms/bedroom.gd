@@ -12,6 +12,7 @@ const LIGHTS := "bedroom_lights"
 
 const ChairScript := preload("res://scripts/props/chair.gd")
 const CeilingFanScript := preload("res://scripts/props/ceiling_fan.gd")
+const LedStripScript := preload("res://scripts/props/led_strip.gd")
 const RadioScript := preload("res://scripts/props/radio.gd")
 const TVRemoteScript := preload("res://scripts/props/tv_remote.gd")
 const LightSwitchScript := preload("res://scripts/props/light_switch.gd")
@@ -36,6 +37,9 @@ func build(room_center: Vector3, door_z: float, door_width: float, door_height: 
 	_build_shell(door_z, door_width, door_height)
 	_build_furniture()
 	_build_window()
+	# Bedroom surfaces on render layer 2, which the game room's wall-wash
+	# lights skip (no light bleeding through the shared wall).
+	_to_layer_2(self)
 
 
 func _build_shell(door_z: float, door_width: float, door_height: float) -> void:
@@ -63,11 +67,28 @@ func _build_shell(door_z: float, door_width: float, door_height: float) -> void:
 	ceiling_lamp.name = "BedroomLight"
 	ceiling_lamp.position = Vector3(c.x, s.y - 0.35, c.z)
 	ceiling_lamp.omni_range = 7.0
-	ceiling_lamp.light_energy = 1.0
+	ceiling_lamp.light_energy = 0.7  # evening: the LED strip and bedside lamp set the mood
 	ceiling_lamp.light_color = Color(1.0, 0.86, 0.7)
 	ceiling_lamp.shadow_enabled = true
 	ceiling_lamp.add_to_group(LIGHTS)
 	add_child(ceiling_lamp)
+	# Soft violet LED strip round the ceiling, same style as the game room.
+	var strip_y := s.y - 0.06
+	var strips := [
+		[Vector3(c.x, strip_y, c.z - s.z / 2.0 + 0.03), 0.0, s.x, Color(0.7, 0.25, 1.0)],
+		[Vector3(c.x + s.x / 2.0 - 0.03, strip_y, c.z), -PI / 2.0, s.z, Color(1.0, 0.3, 0.75)],
+		[Vector3(c.x, strip_y, c.z + s.z / 2.0 - 0.03), PI, s.x, Color(0.7, 0.25, 1.0)],
+	]
+	for i in strips.size():
+		var spec: Array = strips[i]
+		var strip: MeshInstance3D = LedStripScript.new()
+		strip.name = "BedroomStrip%d" % i
+		strip.setup(spec[2], 0.3 * i, true, spec[3], 1.1, 0xFFFFF, 2.3)  # stops short of the glossy floor
+		strip.brightness = 3.5
+		strip.position = spec[0]
+		strip.rotation.y = spec[1]
+		add_child(strip)
+
 	var fan: Node3D = CeilingFanScript.new()
 	fan.name = "CeilingFan"
 	fan.position = Vector3(c.x, s.y, c.z)
@@ -138,7 +159,8 @@ func _build_furniture() -> void:
 
 	Furniture.decor(self, "standing_picture_frame_01",
 			dresser_xform * Transform3D(Basis(Vector3.UP, PI / 2.0 - 0.25), Vector3(0.04, dresser_top, -0.1)))
-	Furniture.decor(self, "hanging_picture_frame_01", Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(east - 0.01, 1.62, c.z + 0.5)))
+	Furniture.poster(self, Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(east - 0.02, 1.65, c.z + 0.5)), Vector2(0.9, 0.55),
+			Furniture.gradient_art(Color(0.2, 0.5, 1.0), Color(0.75, 0.2, 0.9)))
 	Furniture.decor(self, "wicker_basket_01", Transform3D(Basis(Vector3.UP, 0.4), Vector3(c.x - 1.9, 0, c.z + 1.85)))
 	Furniture.plant(self, Vector3(c.x - SIZE.x / 2.0 + 0.45, 0, north + 0.45), "potted_plant_02", 1.2)
 	Furniture.decor(self, "wall_clock", Transform3D(Basis(), Vector3(c.x - 0.8, 2.15, north + 0.005)))
@@ -155,7 +177,7 @@ func _build_window() -> void:
 	window.name = "Window"
 	window.position = Vector3(c.x + (WINDOW_LEFT + WINDOW_RIGHT) / 2.0, 1.6, z)
 	window.add_child(Build.box_mesh(Vector3(1.5, 1.2, 0.02), Build.glow_material(Color(0.04, 0.06, 0.16), 1.0), Vector3(0, 0, 0.12)))  # sky
-	var moon := Build.cylinder_mesh(0.1, 0.01, Build.glow_material(Color(1.0, 0.97, 0.85), 3.0), Vector3(0.35, 0.3, 0.1))
+	var moon := Build.cylinder_mesh(0.1, 0.01, Build.glow_material(Color(1.0, 0.97, 0.85), 1.1), Vector3(0.35, 0.3, 0.1))
 	moon.rotation.x = PI / 2.0
 	window.add_child(moon)
 	for x in [-0.75, 0.0, 0.75]:
@@ -175,3 +197,10 @@ func _build_window() -> void:
 	moonlight.spot_angle = 40.0
 	moonlight.shadow_enabled = false
 	add_child(moonlight)
+
+
+func _to_layer_2(node: Node) -> void:
+	if node is VisualInstance3D and not node is Light3D:
+		(node as VisualInstance3D).layers = 2
+	for child in node.get_children():
+		_to_layer_2(child)
