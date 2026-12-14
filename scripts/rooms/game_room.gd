@@ -15,6 +15,9 @@ const DOOR_Z := 1.5  # doorway in the east wall runs from here...
 const DOOR_WIDTH := 1.0  # ...this far along z
 const DOOR_HEIGHT := 2.2
 const SPAWN := Vector3(0.0, 0.05, 3.0)
+## Front door in the south wall, out to the porch and the island.
+const FRONT_DOOR_X := -3.85
+const FRONT_DOOR_WIDTH := 1.0
 const LIGHTS := "main_lights"
 
 const TVScript := preload("res://scripts/props/tv.gd")
@@ -36,6 +39,7 @@ var pc_monitor: StaticBody3D
 var arcade: StaticBody3D
 var light_switch: StaticBody3D
 var door: AnimatableBody3D
+var front_door: AnimatableBody3D
 var poster_materials: Array[StandardMaterial3D] = []
 var main_panel_material: StandardMaterial3D
 
@@ -97,7 +101,23 @@ func _build_shell() -> void:
 	add_child(Build.static_box_mat("Ceiling", Vector3(w, t, d), Vector3(0, h + t / 2.0, 0), Materials.surface("game_ceiling")))
 	# Exposed brick behind the TV, plaster everywhere else.
 	add_child(Build.static_box_mat("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), Materials.surface("game_accent_wall")))
-	add_child(Build.static_box_mat("WallSouth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, d / 2.0 + t / 2.0), wall))
+	# South wall, with the front door in it.
+	var south_z := d / 2.0 + t / 2.0
+	var fd0 := FRONT_DOOR_X - FRONT_DOOR_WIDTH / 2.0
+	var fd1 := FRONT_DOOR_X + FRONT_DOOR_WIDTH / 2.0
+	var west_end := -w / 2.0 - t
+	var east_end := w / 2.0 + t
+	add_child(Build.static_box_mat("WallSouth", Vector3(east_end - fd1, h, t), Vector3((fd1 + east_end) / 2.0, h / 2.0, south_z), wall))
+	add_child(Build.static_box_mat("WallSouthWest", Vector3(fd0 - west_end, h, t), Vector3((west_end + fd0) / 2.0, h / 2.0, south_z), wall))
+	add_child(Build.static_box_mat("FrontDoorLintel", Vector3(FRONT_DOOR_WIDTH, h - DOOR_HEIGHT, t), Vector3(FRONT_DOOR_X, (h + DOOR_HEIGHT) / 2.0, south_z), wall))
+	var front_hinge := Node3D.new()
+	front_hinge.name = "FrontDoorHinge"
+	front_hinge.position = Vector3(fd0 + 0.01, 0.0, south_z)
+	front_hinge.rotation.y = PI / 2.0  # the panel runs along +x and swings into the room
+	front_door = DoorScript.new()
+	front_door.setup(FRONT_DOOR_WIDTH - 0.02, DOOR_HEIGHT - 0.05)
+	front_hinge.add_child(front_door)
+	add_child(front_hinge)
 	add_child(Build.static_box_mat("WallWest", Vector3(t, h, d), Vector3(-w / 2.0 - t / 2.0, h / 2.0, 0), wall))
 
 	var east_x := w / 2.0 + t / 2.0
@@ -128,7 +148,11 @@ func _build_shell() -> void:
 	var trim := Node3D.new()
 	trim.name = "Skirting"
 	trim.add_child(Build.box_mesh(Vector3(w, 0.08, 0.015), skirting, Vector3(0, 0.04, -d / 2.0 + 0.008)))
-	trim.add_child(Build.box_mesh(Vector3(w, 0.08, 0.015), skirting, Vector3(0, 0.04, d / 2.0 - 0.008)))
+	# South side: either side of the front door.
+	var door_left := FRONT_DOOR_X - FRONT_DOOR_WIDTH / 2.0
+	var door_right := FRONT_DOOR_X + FRONT_DOOR_WIDTH / 2.0
+	trim.add_child(Build.box_mesh(Vector3(door_left + w / 2.0, 0.08, 0.015), skirting, Vector3((-w / 2.0 + door_left) / 2.0, 0.04, d / 2.0 - 0.008)))
+	trim.add_child(Build.box_mesh(Vector3(w / 2.0 - door_right, 0.08, 0.015), skirting, Vector3((door_right + w / 2.0) / 2.0, 0.04, d / 2.0 - 0.008)))
 	trim.add_child(Build.box_mesh(Vector3(0.015, 0.08, d), skirting, Vector3(-w / 2.0 + 0.008, 0.04, 0)))
 	add_child(trim)
 
@@ -405,7 +429,7 @@ func _build_decor() -> void:
 	Furniture.decor(self, "cardboard_box_01", Transform3D(Basis(Vector3.UP, 0.25), Vector3(-SIZE.x / 2.0 + 1.1, 0.183, -SIZE.z / 2.0 + 0.4)))
 	Furniture.decor(self, "dartboard", Transform3D(Basis(Vector3.UP, PI), Vector3(3.9, 1.75, SIZE.z / 2.0 - 0.005)))
 	Furniture.decor(self, "wall_clock", Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(SIZE.x / 2.0 - 0.005, 2.35, -1.55)))
-	Furniture.lamp(self, Vector3(-SIZE.x / 2.0 + 0.35, 0, 3.6), LIGHTS, true)
+	Furniture.lamp(self, Vector3(-SIZE.x / 2.0 + 0.35, 0, -0.15), LIGHTS, true)
 
 	# Three framed posters on the wall behind the spawn; main.gd puts the
 	# covers of recently played games on them.

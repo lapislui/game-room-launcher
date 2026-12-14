@@ -24,6 +24,12 @@ var cover_api_url := CoverArt.BASE_URL
 var library: GameLibrary
 var settings: LauncherSettings
 var cover_art: CoverArt
+var world: World
+var day_night: DayNight
+var nature: Nature
+## 0 = inside the house, 1 = outside (eased as you walk through a door).
+var _outdoors := 0.0
+var _indoor_ambient := 0.2
 var game_monitor: GameMonitor
 var player: CharacterBody3D
 var game_room: GameRoom
@@ -220,6 +226,38 @@ func _build_rooms() -> void:
 	bedroom.build(bedroom_center, GameRoom.DOOR_Z, GameRoom.DOOR_WIDTH, GameRoom.DOOR_HEIGHT)
 	add_child(bedroom)
 	bedroom.light_switch.toggled.connect(_on_switch_toggled)
+	_build_world(bedroom_center)
+
+
+## The island outside: terrain, sea, the house's outside, yard, road, town,
+## trees, and the sun and moon.
+func _build_world(bedroom_center: Vector3) -> void:
+	# Room lights stay inside: they don't reach the outdoor layer (no
+	# shadows on battery, so they'd shine straight through the walls).
+	for light: Light3D in game_room.find_children("*", "Light3D", true, false) + bedroom.find_children("*", "Light3D", true, false):
+		light.light_cull_mask &= ~DayNight.OUTSIDE
+	day_night = DayNight.new()
+	add_child(day_night)
+	day_night.setup(_env)
+	world = World.new()
+	add_child(world)
+	var house := HouseExterior.new(bedroom_center.x + Bedroom.WINDOW_LEFT, bedroom_center.x + Bedroom.WINDOW_RIGHT)
+	world.build(house)
+	nature = Nature.new()
+	world.add_child(nature)
+	nature.build(world.island)
+	World._set_outside_layer(nature)
+	day_night.sun.set_meta("battery_shadow", true)  # outside needs its shadows, kept cheap on battery
+	world.set_night(day_night.is_night)
+	day_night.night_changed.connect(world.set_night)
+
+
+## True while the player is inside the house (either room).
+func is_indoors(pos: Vector3) -> bool:
+	var in_game_room := absf(pos.x) < GameRoom.SIZE.x / 2.0 + 0.1 and absf(pos.z) < GameRoom.SIZE.z / 2.0 + 0.1
+	var bed := bedroom.center
+	var in_bedroom := absf(pos.x - bed.x) < Bedroom.SIZE.x / 2.0 + 0.4 and absf(pos.z - bed.z) < Bedroom.SIZE.z / 2.0 + 0.1
+	return (in_game_room or in_bedroom) and pos.y < GameRoom.SIZE.y
 
 
 func _on_switch_toggled(group_name: String, is_on: bool) -> void:
@@ -239,7 +277,21 @@ func _apply_ambient() -> void:
 	# The RGB strips, TV and monitor keep glowing, so even "off" isn't pitch black.
 	var fx_off := settings == null or settings.graphics == "battery"
 	# Battery saver switches the wall-wash lights off: a little more ambient makes up for them.
-	_env.ambient_light_energy = 0.08 + 0.1 * on_count + (0.07 if fx_off else 0.0)
+	_indoor_ambient = 0.08 + 0.1 * on_count + (0.07 if fx_off else 0.0)
+	_blend_ambient()
+
+
+## Indoors: the neon room's dim purple ambient. Outdoors: the sky's light for
+## the time of day. In between while walking through a door.
+func _blend_ambient() -> void:
+	var indoor_color := Color(0.5, 0.42, 0.7)
+	if day_night == null:
+		_env.ambient_light_color = indoor_color
+		_env.ambient_light_energy = _indoor_ambient
+		return
+	var outdoor: Array = day_night.outdoor_ambient()
+	_env.ambient_light_color = indoor_color.lerp(outdoor[0], _outdoors)
+	_env.ambient_light_energy = lerpf(_indoor_ambient, outdoor[1], _outdoors)
 
 
 func _spawn_player() -> void:
@@ -622,6 +674,18 @@ func apply_graphics() -> void:
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if battery else Viewport.SCALING_3D_MODE_BILINEAR
 	viewport.scaling_3d_scale = 0.75 if battery else 1.0
 	viewport.positional_shadow_atlas_size = 2048 if mode == "balanced" else 4096
+	# The island: how far you can see, how much grows, how far the sun's shadows reach.
+	var far: float = {"battery": 170.0, "balanced": 300.0, "high": 500.0}[mode]
+	if player:
+		player.camera.far = far
+	_env.fog_depth_begin = far * 0.35
+	_env.fog_depth_end = far * 0.95
+	if nature:
+		nature.set_quality(mode)
+	if day_night:
+		day_night.sun.directional_shadow_max_distance = {"battery": 35.0, "balanced": 70.0, "high": 120.0}[mode]
+		day_night.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if battery else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		RenderingServer.directional_shadow_atlas_set_size(1024 if battery else (2048 if mode == "balanced" else 4096), true)
 	_apply_light_quality()
 	_update_power()
 
@@ -631,7 +695,7 @@ func _apply_light_quality() -> void:
 	for light: Light3D in find_children("*", "Light3D", true, false):
 		if not light.has_meta("wants_shadow"):
 			light.set_meta("wants_shadow", light.shadow_enabled)
-		light.shadow_enabled = bool(light.get_meta("wants_shadow")) and not battery
+		light.shadow_enabled = bool(light.get_meta("wants_shadow")) and (not battery or light.has_meta("battery_shadow"))
 	for light in get_tree().get_nodes_in_group("fx_lights"):
 		light.visible = not battery
 	_apply_ambient()
@@ -901,6 +965,10 @@ func _close_game(exe: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if player and bedroom:
+		var target := 0.0 if is_indoors(player.global_position) else 1.0
+		_outdoors = move_toward(_outdoors, target, delta * 1.5)
+		_blend_ambient()
 	_power_timer -= delta
 	if _power_timer <= 0.0:  # catches minimising, which sends no focus change on every system
 		_power_timer = 1.0

@@ -2,7 +2,7 @@
 
 [![Test and build](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml)
 
-A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The launcher knows when a game is running, however you started it, and can close it for you. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw.
+A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The launcher knows when a game is running, however you started it, and can close it for you. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw. Step out of the front door and the house sits on an island, with a yard and garage, a road into a small town, woods and hills, the sea, and a sun and moon going round.
 
 ![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, sofa, PC desk, arcade cabinet](docs/room.png)
 
@@ -13,6 +13,10 @@ A game launcher you walk around in. Your installed PC games are real-size game c
 | ![Carrying a case](docs/carry.png) | ![Bookcase](docs/bookcase.png) |
 | **The bedroom** | **Bedroom door, back to the game room** |
 | ![Bedroom](docs/bedroom.png) | ![Bedroom door](docs/bedroom-door.png) |
+| **The house from the road** | **Out of the front door** |
+| ![The house, yard and garage](docs/house.png) | ![The front door open onto the yard](docs/front-door.png) |
+| **The hills** | **Town at night** |
+| ![Hills and woods](docs/hills.png) | ![The town street at night](docs/town-night.png) |
 
 *Renders from the project. Cover art in these shots is placeholder posters; in use it comes from SteamGridDB.*
 
@@ -43,6 +47,14 @@ To build the .exe yourself: install the 4.8 export templates (Editor > Manage Ex
 Each room has its own light switch by the door. With the lights off the RGB strips, TV and monitor still glow, and F turns on a flashlight.
 
 The furniture, decor and surfaces use free CC0 photo-scanned textures and models from [Poly Haven](https://polyhaven.com), listed in [CREDITS.md](CREDITS.md). Surfaces are box geometry built in code with the textures (colour, normal, roughness and ambient occlusion maps) mapped triplanar, so they tile at real-world scale on any size of wall, shelf or drawer. The lighting is done in Godot's Forward+ renderer: LED strips in fixed colours (cyan, purple, magenta) with spotlights washing down the walls, warm LED tape under the ledges, a neon sign with a halo, screen-space reflections in the waxed floor, screen-space ambient occlusion and indirect light, ACES tonemapping and bloom. There are no audio files: switch clicks, the door creak and latch, drawers sliding, pick-up blips, throws, thuds when things land (louder the harder they hit), the console chime and footsteps are all synthesized from sine waves and filtered noise the first time they play.
+
+## The island
+
+Out of the front door (the south wall of the game room) is the yard: a path to the gate and the mailbox, a fence round the plot, a fire pit with benches, and the garage, whose roller door opens with E (it's empty for now: the car comes later). The road runs past the gate, over the hills and into town: an arcade, a game shop, a cafe, a mart, a workshop, a diner and a block of flats round one street, with neon signs, benches and street lamps. Beyond that it's hills and woods down to the beach and the sea; invisible walls out in the water stop you walking off the edge.
+
+A day lasts 24 minutes (a game hour a real minute). The sun rises in the east and sets in the west, the sky goes from blue through sunset orange to night, and at night the street lamps, the porch light and the town's windows come on. The rooms keep their own neon lighting whatever the time: only the outside is lit by the sun and moon (it's on its own render layer), and the ambient light eases between the room's and the sky's as you walk through a door.
+
+Everything outside is generated when the launcher starts, from one height function (`scripts/world/island.gd`): noise hills inside an island mask, pressed flat under the plot, the road and the town. The same heights drive the terrain mesh, its collision, the road and where trees grow. Trees are low-poly and built in code, drawn with MultiMeshes in 60 m chunks; rocks, bushes and ferns are Poly Haven models.
 
 ## Controls
 
@@ -95,6 +107,8 @@ Games start directly (CreateProcess), the way Steam and Playnite start them. Sta
 
 The Esc menu has three graphics modes. **Battery saver** is the default: no reflections, bounce light, ambient occlusion, shadows or wall-wash lights, the 3D drawn at 75% and upscaled with FSR, no MSAA, capped at 30 fps. **Balanced** brings back the lights, shadows and ambient occlusion at 60 fps. **High** adds reflections in the floor and coloured bounce light, at the monitor's refresh rate.
 
+Outside, the modes also set how far you can see (170 m, 300 m, 500 m, with fog before the edge), how much of the woods is drawn (55%, 85%, all), and how far the sun's shadows reach (35 m with two cascades on battery, up to 120 m with four on High). Trees cast shadows on Balanced and High only.
+
 Whatever the mode, the launcher stops drawing completely while it's minimised or while a game is running in front of it, and drops to 10 fps when you tab away to something else. The TV and PC screens only redraw when what they show changes, and the running-game check runs every 8 seconds.
 
 ## Running games
@@ -113,7 +127,7 @@ Run everything locally with one command (needs Python 3 for the mock API server)
 GODOT=/path/to/godot tests/run_tests.sh
 ```
 
-**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
+**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. Outside: the world's parts are all there; the plot and town are flat and the sea floor is below the sea; the terrain collision matches the height map on the plot and up on the hills; the sun lights only the outside and no room light leaks out; you can walk out of the front door (the open doorway is really clear: the door's collision swings with it) and stand on the porch; outside, the ambient light becomes the sky's; 13:00 is day with the lamps off and 23:00 night with them on; the garage door rolls up; Battery saver draws less of the island than High. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
 
 **The cover art test** talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading.
 
@@ -127,6 +141,15 @@ scripts/main.gd           Wiring: rooms, lights, shelves of games, HUD, menu, di
 scripts/rooms/game_room.gd  The gamer's room: shell, RGB lighting, TV wall, seating, PC corner, decor
 scripts/rooms/bedroom.gd    The bedroom: bed, dresser, nightstand, radio, lamp, window
 scripts/rooms/furniture.gd  Shared furniture: drawer units, plant and decor models, rugs, posters, lamps, small items
+scripts/world/island.gd   The island's shape: one height function, flat plot, road and town
+scripts/world/world.gd    Terrain mesh and collision, sea, edge walls; puts it all on the outdoor layer
+scripts/world/day_night.gd  Sun, moon, sky colours, fog, night lights
+scripts/world/house_exterior.gd  Cladding, roofs, porch, windows, garage, path, fence, mailbox, fire pit
+scripts/world/town.gd     The road and the town: buildings, signs, pavements, benches, street lamps
+scripts/world/nature.gd   Trees, rocks, bushes and ferns in MultiMesh chunks
+scripts/world/garage_door.gd, mailbox.gd
+shaders/terrain.gdshader  Grass, sand and rock blended by height and slope
+shaders/sea.gdshader      The sea
 scripts/materials.gd      Named PBR surfaces from the CC0 textures, and glTF model loading
 scripts/player.gd         First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
 scripts/game_case.gd      A real-size game case: cover, spine, prompt (a Pickable)
@@ -141,7 +164,7 @@ scripts/game_scanner.gd   Finds games in scan folders and the Windows registry
 scripts/cover_art.gd      SteamGridDB lookups, downloads and the on-disk cover cache
 scripts/sfx.gd            Sound effects synthesized in code
 scripts/launcher_settings.gd  settings.json: scan folders, ignored games, SteamGridDB key, menu options
-tests/smoke_test.gd       Headless play-through of both rooms, the library and the scanner
+tests/smoke_test.gd       Headless play-through of both rooms, the island, the library and the scanner
 tests/cover_art_test.gd   Cover art over real HTTP against the mock API
 tests/mock_sgdb.py        Stand-in SteamGridDB API server for the cover art test
 tests/run_tests.sh        Runs both

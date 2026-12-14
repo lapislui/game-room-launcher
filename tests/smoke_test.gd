@@ -60,6 +60,7 @@ func _run() -> void:
 	await _check_running_game()
 	_check_process_matching()
 	_check_graphics_and_power()
+	await _check_world()
 
 	_check_library_roundtrip()
 	_check_recent_order()
@@ -374,14 +375,23 @@ func _check_door() -> void:
 		await _seconds(0.8)
 	door.use(_player)
 	await _seconds(0.8)
-	if absf(hinge.rotation.y - door.OPEN_ANGLE) > 0.05:
-		_fail("Door did not swing open (hinge at %.2f rad)" % hinge.rotation.y)
+	if absf(door.swing - door.OPEN_ANGLE) > 0.05:
+		_fail("Door did not swing open (at %.2f rad)" % door.swing)
 	if door.get_prompt() != "[E]  Close door":
 		_fail("Open door prompt is '%s'" % door.get_prompt())
+	# The open doorway is really clear (the panel's collision swung with it).
+	var mid := hinge.global_position + Vector3(0, 1.2, GameRoom.DOOR_WIDTH / 2.0)
+	var ray := PhysicsRayQueryParameters3D.create(mid - Vector3(0.6, 0, 0), mid + Vector3(0.6, 0, 0))
+	var hit := _player.get_world_3d().direct_space_state.intersect_ray(ray)
+	if not hit.is_empty():
+		_fail("The open doorway is still blocked by %s" % hit.collider.name)
 	door.use(_player)
 	await _seconds(0.8)
-	if absf(hinge.rotation.y) > 0.05:
+	if absf(door.swing) > 0.05:
 		_fail("Door did not swing shut")
+	hit = _player.get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty() or hit.collider != door:
+		_fail("The shut door should block the doorway")
 
 
 func _check_drawer() -> void:
@@ -895,3 +905,102 @@ func _check_graphics_and_power() -> void:
 	_main._notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	if Engine.max_fps != 30:
 		_fail("Back in the room it should run at the mode's rate again (fps %d)" % Engine.max_fps)
+
+## The island outside: terrain under the plot, walking out of the front door,
+## day and night, the garage door, and the world following the graphics mode.
+func _check_world() -> void:
+	var world: World = _main.world
+	for path in ["World/Terrain", "World/Sea", "World/Boundary", "World/HouseExterior/Garage/GarageDoor",
+			"World/HouseExterior/Yard/Mailbox", "World/Town/Road", "World/Nature", "DayNight/Sun", "DayNight/Moon"]:
+		if not _main.has_node(path):
+			_fail("World is missing %s" % path)
+	var island := world.island
+	if absf(island.height_at(0.0, 12.0) - Island.FLAT) > 0.01 or absf(island.height_at(120.0, 26.0) - Island.FLAT) > 0.01:
+		_fail("The plot and the town should be flat")
+	if island.height_at(Island.CENTER.x + Island.RADIUS + 30.0, Island.CENTER.y) > Island.SEA_LEVEL - 2.0:
+		_fail("Past the shore the ground should be under the sea")
+	if _main.nature.instance_count("pine") + _main.nature.instance_count("broadleaf") < 200:
+		_fail("The island should have woods, found %d trees" % (_main.nature.instance_count("pine") + _main.nature.instance_count("broadleaf")))
+
+	# The terrain is solid where the height map says it is, hills included.
+	var space := _player.get_world_3d().direct_space_state
+	for spot in [Vector2(0.0, 12.0), Vector2(-60.0, 80.0), Vector2(60.0, -60.0)]:
+		var expected := island.height_at(spot.x, spot.y)
+		var ray := PhysicsRayQueryParameters3D.create(Vector3(spot.x, expected + 40.0, spot.y), Vector3(spot.x, expected - 40.0, spot.y))
+		ray.exclude = [_player.get_rid()]
+		var hit := space.intersect_ray(ray)
+		if hit.is_empty() or absf(float(hit.position.y) - expected) > 1.6:  # a tree or rock may stand there
+			_fail("No ground at %s (expected y %.2f, hit %s)" % [spot, expected, str(hit.get("position"))])
+
+	# Lights: only the outside is lit by the sun; the rooms' lamps stay in.
+	if _main.day_night.sun.light_cull_mask != DayNight.OUTSIDE:
+		_fail("The sun should only light the outside layer")
+	for light: Light3D in _main.game_room.find_children("*", "Light3D", true, false):
+		if light.light_cull_mask & DayNight.OUTSIDE:
+			_fail("Room light %s shines outside" % light.name)
+			break
+
+	# Walk out of the front door.
+	_main.day_night.paused = true
+	_main.day_night.set_hour(13.0)
+	var door: Node = _main.game_room.front_door
+	if not door.is_open:
+		door.use(_player)
+	await _seconds(0.8)
+	_player.input_locked = false
+	_player.global_position = Vector3(GameRoom.FRONT_DOOR_X, 0.05, 3.6)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = PI  # facing south, out of the door
+	Input.action_press("move_forward")
+	await _seconds(1.6)
+	Input.action_release("move_forward")
+	await _seconds(0.3)
+	var pos := _player.global_position
+	if pos.z < 5.5 or _main.is_indoors(pos):
+		_fail("Couldn't walk out of the front door (ended at %s)" % pos)
+	if absf(pos.y) > 0.3:
+		_fail("Outside, the player should stand on the porch or lawn (y %.2f)" % pos.y)
+	await _seconds(1.0)
+	var outdoor: Array = _main.day_night.outdoor_ambient()
+	if absf(_main._env.ambient_light_energy - float(outdoor[1])) > 0.05:
+		_fail("Outside, the ambient light should be the sky's (%.2f vs %.2f)" % [_main._env.ambient_light_energy, outdoor[1]])
+	if _main.get_viewport().get_camera_3d().far < 150.0:
+		_fail("The camera should see across the island")
+
+	# Day and night.
+	var lamp: Node3D = world.night_lights[0]
+	if lamp.visible or _main.day_night.is_night or not _main.day_night.sun.visible:
+		_fail("At 13:00 it should be day: sun up, street lamps off")
+	_main.day_night.set_hour(23.0)
+	if not lamp.visible or not _main.day_night.is_night or _main.day_night.daylight > 0.05:
+		_fail("At 23:00 it should be night with the lamps on")
+	_main.day_night.set_hour(13.0)
+
+	# The garage door rolls up and lets you in.
+	var garage_door: Node = _main.find_child("GarageDoor", true, false)
+	garage_door.use(_player)
+	await _seconds(2.0)
+	if not garage_door.is_open or garage_door._shape.size.y > 0.3:
+		_fail("The garage door should roll up")
+	garage_door.use(_player)
+	if not String(_main.find_child("Mailbox", true, false).get_prompt()).contains("Mailbox"):
+		_fail("The mailbox should say what it is")
+
+	# Graphics: battery draws fewer trees, less far, than high.
+	_main.settings.graphics = "high"
+	_main.apply_graphics()
+	var high_far: float = _player.camera.far
+	var tree_node: MultiMeshInstance3D = _main.nature.find_children("pine_*", "MultiMeshInstance3D", true, false)[0]
+	var high_count: int = tree_node.multimesh.visible_instance_count
+	_main.settings.graphics = "battery"
+	_main.apply_graphics()
+	if _player.camera.far >= high_far or tree_node.multimesh.visible_instance_count > high_count:
+		_fail("Battery saver should draw less of the island than High")
+	if not _main.day_night.sun.shadow_enabled:
+		_fail("The sun keeps (cheap) shadows on battery")
+
+	# Back inside for anything after this.
+	_player.global_position = GameRoom.SPAWN
+	_player.velocity = Vector3.ZERO
+	door.use(_player)
+	_main.day_night.paused = false

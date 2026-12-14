@@ -29,6 +29,20 @@ const SURFACES := {
 	"blanket": ["knitted_fleece", Color(0.45, 0.55, 0.85), 0.5],
 	"velvet": ["velour_velvet", Color(1.0, 1.0, 1.0), 0.6],
 	"bedroom_rug": ["wool_boucle", Color(1.0, 0.95, 0.88), 0.8],
+	# Outside
+	"siding": ["white_planks_clean", Color(0.9, 0.9, 0.92), 1.6],
+	"siding_dark": ["white_planks_clean", Color(0.22, 0.22, 0.26), 1.6],
+	"roof": ["concrete_pavement", Color(0.45, 0.45, 0.48), 3.0],
+	"concrete": ["concrete_pavement", Color(0.85, 0.85, 0.85), 2.5],
+	"asphalt": ["asphalt_02", Color(0.75, 0.75, 0.78), 4.0],
+	"fence_wood": ["brown_planks_05", Color(0.9, 0.82, 0.75), 1.2],
+	"bark": ["bark_brown_02", Color(0.85, 0.8, 0.75), 1.0],
+	"leaves": ["forest_leaves_02", Color(0.55, 0.85, 0.45), 1.5],
+	"pine_needles": ["forest_leaves_02", Color(0.3, 0.55, 0.35), 1.2],
+	"town_brick": ["brick_wall_10", Color(1.0, 0.92, 0.88), 2.0],
+	"town_concrete": ["concrete_tile_facade", Color(0.95, 0.95, 0.98), 3.0],
+	"town_plaster": ["plastered_wall_04", Color(1.0, 0.86, 0.68), 2.0],
+	"roof_tiles": ["grey_roof_tiles", Color(0.8, 0.78, 0.8), 2.0],
 }
 
 static var _cache := {}

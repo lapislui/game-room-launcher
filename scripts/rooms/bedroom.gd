@@ -3,7 +3,7 @@ extends Node3D
 ## The bedroom behind the door: a bed to sit on, a dresser with working
 ## drawers, a nightstand with the boombox, a lamp and an alarm clock (the TV
 ## remote is in its drawer), a ceiling fan, a rug, a poster, a wall clock, and
-## a window onto a night sky. Textures and models are CC0 (see CREDITS.md).
+## a window onto the yard. Textures and models are CC0 (see CREDITS.md).
 ## Built next to the game room's east wall; the doorway is in its west wall.
 
 const SIZE := Vector3(5.0, 3.0, 5.0)
@@ -168,7 +168,7 @@ func _build_furniture() -> void:
 			Furniture.gradient_art(Color(0.95, 0.6, 0.3), Color(0.35, 0.2, 0.55)))
 
 
-## A window in the south wall looking out on a night sky with a moon.
+## A window in the south wall, glazed, looking out over the yard.
 func _build_window() -> void:
 	var c := center
 	var z := c.z + SIZE.z / 2.0 + WALL / 2.0
@@ -176,27 +176,20 @@ func _build_window() -> void:
 	var window := Node3D.new()
 	window.name = "Window"
 	window.position = Vector3(c.x + (WINDOW_LEFT + WINDOW_RIGHT) / 2.0, 1.6, z)
-	window.add_child(Build.box_mesh(Vector3(1.5, 1.2, 0.02), Build.glow_material(Color(0.04, 0.06, 0.16), 1.0), Vector3(0, 0, 0.12)))  # sky
-	var moon := Build.cylinder_mesh(0.1, 0.01, Build.glow_material(Color(1.0, 0.97, 0.85), 1.1), Vector3(0.35, 0.3, 0.1))
-	moon.rotation.x = PI / 2.0
-	window.add_child(moon)
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.albedo_color = Color(0.75, 0.85, 0.95, 0.12)
+	glass.roughness = 0.05
+	glass.metallic_specular = 0.9
+	var pane := Build.box_mesh(Vector3(1.5, 1.2, 0.01), glass, Vector3(0, 0, 0.0))
+	pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	window.add_child(pane)
 	for x in [-0.75, 0.0, 0.75]:
 		window.add_child(Build.box_mesh(Vector3(0.05, 1.25, 0.06), frame, Vector3(x, 0, -0.1)))
 	for y in [-0.6, 0.6]:
 		window.add_child(Build.box_mesh(Vector3(1.55, 0.05, 0.06), frame, Vector3(0, y, -0.1)))
 	window.add_child(Build.box_mesh(Vector3(1.6, 0.04, 0.2), frame, Vector3(0, -0.62, -0.18)))  # sill
 	add_child(window)
-	var moonlight := SpotLight3D.new()
-	moonlight.name = "Moonlight"
-	moonlight.position = Vector3(c.x + (WINDOW_LEFT + WINDOW_RIGHT) / 2.0, 2.3, z - 0.5)
-	moonlight.rotation.x = -0.5
-	moonlight.rotation.y = PI
-	moonlight.light_color = Color(0.55, 0.65, 1.0)
-	moonlight.light_energy = 1.2
-	moonlight.spot_range = 6.0
-	moonlight.spot_angle = 40.0
-	moonlight.shadow_enabled = false
-	add_child(moonlight)
 
 
 func _to_layer_2(node: Node) -> void:
