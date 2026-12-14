@@ -38,7 +38,7 @@ func setup(size := Vector2(0.9, 0.52), wall_mounted := false) -> void:
 	name = "TV"
 	screen_size = size
 	var centre_y := 0.0 if wall_mounted else size.y / 2.0 + 0.16
-	var plastic := Build.material(Color(0.05, 0.05, 0.06), 0.35)
+	var plastic := Materials.surface("metal", Color(0.16, 0.16, 0.18))
 	Build.add_box(self, Vector3(size.x + 0.05, size.y + 0.05, 0.05), Vector3(0, centre_y, 0), plastic)
 	if not wall_mounted:
 		Build.add_box(self, Vector3(0.06, 0.12, 0.05), Vector3(0, 0.08, -0.01), plastic)  # neck

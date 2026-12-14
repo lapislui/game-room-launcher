@@ -136,6 +136,10 @@ func _build_furniture() -> void:
 	Furniture.small_item(self, "Book", "book", false, Vector3(0.17, 0.04, 0.24), Color(0.6, 0.15, 0.2),
 			dresser_xform * Transform3D(Basis(Vector3.UP, 0.3), Vector3(-0.15, dresser_top + 0.025, 0.0)))
 
+	Furniture.decor(self, "standing_picture_frame_01",
+			dresser_xform * Transform3D(Basis(Vector3.UP, PI / 2.0 - 0.25), Vector3(0.04, dresser_top, -0.1)))
+	Furniture.decor(self, "hanging_picture_frame_01", Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(east - 0.01, 1.62, c.z + 0.5)))
+	Furniture.decor(self, "wicker_basket_01", Transform3D(Basis(Vector3.UP, 0.4), Vector3(c.x - 1.9, 0, c.z + 1.85)))
 	Furniture.plant(self, Vector3(c.x - SIZE.x / 2.0 + 0.45, 0, north + 0.45), "potted_plant_02", 1.2)
 	Furniture.decor(self, "wall_clock", Transform3D(Basis(), Vector3(c.x - 0.8, 2.15, north + 0.005)))
 	Furniture.poster(self, Transform3D(Basis(), Vector3(c.x + 0.6, 1.7, north + 0.02)), Vector2(0.7, 0.5),

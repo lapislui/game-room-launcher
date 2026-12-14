@@ -10,8 +10,8 @@ var _prompt_text: Label3D
 ## Front (+Z) faces the player. Call before adding to the tree.
 func setup(accent: Color) -> void:
 	name = "Arcade"
-	var body := Build.material(Color(0.08, 0.06, 0.12), 0.5)
-	var side := Build.material(accent.darkened(0.3), 0.5)
+	var body := Materials.surface("black_wood")
+	var side := Materials.surface("shelf_wood", accent.lightened(0.2))
 	Build.add_box(self, Vector3(0.7, 1.8, 0.75), Vector3(0, 0.9, 0), body)
 	for x in [-0.36, 0.36]:
 		Build.add_box(self, Vector3(0.02, 1.82, 0.77), Vector3(x, 0.91, 0), side, false)

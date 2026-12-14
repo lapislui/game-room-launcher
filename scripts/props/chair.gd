@@ -37,7 +37,7 @@ func _build_sofa() -> void:
 func _build_gaming_chair(accent: Color) -> void:
 	var black := Materials.surface("leather")
 	var trim := Materials.surface("leather", accent)
-	var chrome := Build.material(Color(0.6, 0.6, 0.65), 0.25, 0.9)
+	var chrome := Materials.surface("metal", Color(0.75, 0.75, 0.8))
 	Build.add_box(self, Vector3(0.52, 0.1, 0.5), Vector3(0, 0.5, 0), black, false)  # seat
 	Build.add_box(self, Vector3(0.4, 0.02, 0.4), Vector3(0, 0.56, 0.02), trim, false)
 	Build.add_box(self, Vector3(0.5, 0.8, 0.1), Vector3(0, 0.95, -0.24), black)  # backrest

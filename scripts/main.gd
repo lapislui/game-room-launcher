@@ -162,6 +162,11 @@ func _build_environment() -> void:
 	_env.glow_enabled = true
 	_env.glow_intensity = 0.9
 	_env.glow_bloom = 0.08
+	# Contact shadows in corners, under furniture and in texture crevices.
+	_env.ssao_enabled = true
+	_env.ssao_radius = 1.2
+	_env.ssao_intensity = 2.2
+	_env.ssao_light_affect = 0.15
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
 	world_env.environment = _env
@@ -206,7 +211,7 @@ func _apply_ambient() -> void:
 		if _lights_on[group_name]:
 			on_count += 1
 	# The RGB strips, TV and monitor keep glowing, so even "off" isn't pitch black.
-	_env.ambient_light_energy = 0.06 + 0.1 * on_count
+	_env.ambient_light_energy = 0.1 + 0.16 * on_count
 
 
 func _spawn_player() -> void:

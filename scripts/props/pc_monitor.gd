@@ -13,7 +13,7 @@ var _count_label: Label
 ## Front (+Z) is the screen; origin is the desk surface. Call before adding to the tree.
 func setup() -> void:
 	name = "PCMonitor"
-	var black := Build.material(Color(0.04, 0.04, 0.05), 0.35)
+	var black := Materials.surface("metal", Color(0.16, 0.16, 0.18))
 	Build.add_box(self, Vector3(SCREEN.x + 0.04, SCREEN.y + 0.04, 0.035), Vector3(0, 0.33, 0), black)
 	Build.add_box(self, Vector3(0.05, 0.15, 0.04), Vector3(0, 0.08, -0.03), black, false)
 	Build.add_box(self, Vector3(0.24, 0.015, 0.17), Vector3(0, 0.0075, -0.01), black, false)

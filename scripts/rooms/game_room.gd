@@ -95,7 +95,8 @@ func _build_shell() -> void:
 	var wall := Materials.surface("game_wall")
 	add_child(Build.static_box_mat("Floor", Vector3(w, t, d), Vector3(0, -t / 2.0, 0), floor_mat))
 	add_child(Build.static_box_mat("Ceiling", Vector3(w, t, d), Vector3(0, h + t / 2.0, 0), Materials.surface("game_ceiling")))
-	add_child(Build.static_box_mat("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), wall))
+	# Exposed brick behind the TV, plaster everywhere else.
+	add_child(Build.static_box_mat("WallNorth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, -d / 2.0 - t / 2.0), Materials.surface("game_accent_wall")))
 	add_child(Build.static_box_mat("WallSouth", Vector3(w + 2.0 * t, h, t), Vector3(0, h / 2.0, d / 2.0 + t / 2.0), wall))
 	add_child(Build.static_box_mat("WallWest", Vector3(t, h, d), Vector3(-w / 2.0 - t / 2.0, h / 2.0, 0), wall))
 
@@ -123,7 +124,7 @@ func _build_shell() -> void:
 	add_child(light_switch)
 
 	# Black skirting boards make the walls read as walls, not boxes.
-	var skirting := Build.material(Color(0.03, 0.03, 0.04), 0.5)
+	var skirting := Materials.surface("black_wood")
 	var trim := Node3D.new()
 	trim.name = "Skirting"
 	trim.add_child(Build.box_mesh(Vector3(w, 0.08, 0.015), skirting, Vector3(0, 0.04, -d / 2.0 + 0.008)))
@@ -291,7 +292,7 @@ func _build_pc_corner() -> void:
 	desk.position = Vector3(west + 0.4, 0, desk_z)
 	desk.rotation.y = PI / 2.0  # front (+Z) faces east, into the room
 	var top_mat := Materials.surface("black_wood")
-	var legs := Build.material(Color(0.03, 0.03, 0.03), 0.5)
+	var legs := Materials.surface("metal")
 	Build.add_box(desk, Vector3(1.5, 0.04, 0.7), Vector3(0, 0.74, 0), top_mat)
 	for x in [-0.72, 0.72]:
 		Build.add_box(desk, Vector3(0.05, 0.72, 0.65), Vector3(x, 0.36, 0), legs)
@@ -316,7 +317,7 @@ func _build_pc_corner() -> void:
 	tower.name = "PCTower"
 	tower.position = Vector3(west + 0.35, 0, desk_z - 0.5)
 	tower.rotation.y = PI / 2.0
-	Build.add_box(tower, Vector3(0.22, 0.46, 0.45), Vector3(0, 0.23, 0), Build.material(Color(0.05, 0.05, 0.06), 0.4))
+	Build.add_box(tower, Vector3(0.22, 0.46, 0.45), Vector3(0, 0.23, 0), Materials.surface("metal"))
 	Build.add_box(tower, Vector3(0.005, 0.36, 0.35), Vector3(0.112, 0.25, 0), Build.glow_material(ACCENT_2, 1.4), false)
 	add_child(tower)
 
@@ -366,6 +367,7 @@ func _build_decor() -> void:
 
 	Furniture.plant(self, Vector3(-SIZE.x / 2.0 + 0.45, 0, -SIZE.z / 2.0 + 0.45), "potted_plant_01")
 	Furniture.plant(self, Vector3(SIZE.x / 2.0 - 0.5, 0, SIZE.z / 2.0 - 0.5), "potted_plant_02", 0.7)
+	Furniture.decor(self, "cardboard_box_01", Transform3D(Basis(Vector3.UP, 0.25), Vector3(-SIZE.x / 2.0 + 1.1, 0.183, -SIZE.z / 2.0 + 0.4)))
 	Furniture.decor(self, "dartboard", Transform3D(Basis(Vector3.UP, PI), Vector3(3.9, 1.75, SIZE.z / 2.0 - 0.005)))
 	Furniture.decor(self, "wall_clock", Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(SIZE.x / 2.0 - 0.005, 2.35, -1.55)))
 	Furniture.lamp(self, Vector3(-SIZE.x / 2.0 + 0.35, 0, 3.6), LIGHTS, true)
