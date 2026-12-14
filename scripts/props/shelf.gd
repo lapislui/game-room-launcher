@@ -39,6 +39,7 @@ func setup(shelf_layout: String, shelf_width: float, color: Color) -> void:
 		Build.add_box(self, Vector3(width - 0.06, 0.006, 0.012), Vector3(0, -0.028, 0.0), Build.glow_material(warm, 3.0), false)
 		var under := OmniLight3D.new()
 		under.name = "UnderLight"
+		under.add_to_group("fx_lights")
 		under.light_color = warm
 		under.light_energy = 0.9
 		under.omni_range = 1.1

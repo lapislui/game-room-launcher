@@ -17,7 +17,7 @@ extends Node
 
 signal running_changed
 
-const POLL_SECONDS := 3.0
+const POLL_SECONDS := 8.0  # light on the CPU; launches and close requests check sooner
 ## Folders too general to mean "this game's folder" (C:/Games, Program Files...).
 const GENERIC_FOLDERS := [
 	"games", "program files", "program files (x86)", "programs", "steamapps", "common",

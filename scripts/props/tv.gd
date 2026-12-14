@@ -53,7 +53,7 @@ func setup(size := Vector2(0.9, 0.52), wall_mounted := false) -> void:
 
 	_viewport = SubViewport.new()
 	_viewport.size = SCREEN_PIXELS
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE  # redrawn only when the picture changes
 	add_child(_viewport)
 
 	_background = ColorRect.new()
@@ -168,6 +168,7 @@ func _process(delta: float) -> void:
 	if _showing_running and _clock_timer <= 0.0:
 		_clock_timer = 1.0
 		_top_label.text = _running_top()
+		_redraw()
 
 
 func _running_top() -> String:
@@ -216,3 +217,10 @@ func _show(top: String, title: String, color: Color, cover: Texture2D = null) ->
 	_title_label.visible = cover == null
 	# Over cover art, "NOW PLAYING" / "CH 2" sits at the top instead of across the art.
 	_text_box.alignment = BoxContainer.ALIGNMENT_BEGIN if cover else BoxContainer.ALIGNMENT_CENTER
+	_redraw()
+
+
+## The screen is a still picture: render it again only after a change.
+func _redraw() -> void:
+	if _viewport:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE

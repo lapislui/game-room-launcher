@@ -8,6 +8,7 @@ const SCREEN := Vector2(0.62, 0.36)
 const PIXELS := Vector2i(620, 360)
 
 var _count_label: Label
+var _viewport: SubViewport
 
 
 ## Front (+Z) is the screen; origin is the desk surface. Call before adding to the tree.
@@ -20,7 +21,8 @@ func setup() -> void:
 
 	var viewport := SubViewport.new()
 	viewport.size = PIXELS
-	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE  # a still screen
+	_viewport = viewport
 	add_child(viewport)
 	var background := ColorRect.new()
 	background.color = Color(0.05, 0.07, 0.13)
@@ -70,6 +72,7 @@ func _ready() -> void:
 
 func set_game_count(count: int) -> void:
 	_count_label.text = "%d game%s in the room" % [count, "" if count == 1 else "s"]
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func get_prompt() -> String:

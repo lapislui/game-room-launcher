@@ -91,6 +91,12 @@ Games start with their own folder as the working directory, because many games o
 
 Games start directly (CreateProcess), the way Steam and Playnite start them. Starting them through the Windows shell instead would make Windows show "Open File - Security Warning" for every game whose files came out of a downloaded zip. The shell is only used where it's needed: for `.lnk` shortcuts, and as a fallback for games that must run as administrator (CreateProcess fails with error 740), which then get the normal UAC prompt.
 
+## Graphics and power
+
+The Esc menu has three graphics modes. **Battery saver** is the default: no reflections, bounce light, ambient occlusion, shadows or wall-wash lights, the 3D drawn at 75% and upscaled with FSR, no MSAA, capped at 30 fps. **Balanced** brings back the lights, shadows and ambient occlusion at 60 fps. **High** adds reflections in the floor and coloured bounce light, at the monitor's refresh rate.
+
+Whatever the mode, the launcher stops drawing completely while it's minimised or while a game is running in front of it, and drops to 10 fps when you tab away to something else. The TV and PC screens only redraw when what they show changes, and the running-game check runs every 8 seconds.
+
 ## Running games
 
 Every 3 seconds, on a background thread, the launcher lists the computer's processes (PowerShell `Get-Process`) and checks them against your library. A game counts as running when a process has the same name as its .exe, or runs from inside the game's own folder. The folder check catches games whose .exe only starts the real one (`Game.exe` starting `Binaries/Win64/Game-Win64-Shipping.exe`). It is skipped for shared folders like `C:/Games` or `Program Files`, so one game can't claim every other game in them. That way a game counts whether you started it here, from Steam or from a desktop shortcut, and a game that's already running when the launcher opens goes straight into the console.

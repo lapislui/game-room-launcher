@@ -63,6 +63,13 @@ var _scan_interactive := false
 var _pending_launch := ""
 var _pending_deadline := 0.0
 var _last_running := ""
+## Power saving: the window has focus (not tabbed away into a game).
+var _focused := true
+var _power_timer := 0.0
+## Frame cap while you're in the room, per graphics mode (0 = the monitor's refresh rate).
+const MODE_FPS := {"battery": 30, "balanced": 60, "high": 0}
+const BACKGROUND_FPS := 10  # tabbed out, room still visible on another screen
+const HIDDEN_FPS := 2  # minimised, or a game is running: nothing is drawn
 
 const LAUNCH_TIMEOUT := 45.0  # seconds to wait for a started game to show up
 
@@ -230,7 +237,9 @@ func _apply_ambient() -> void:
 		if _lights_on[group_name]:
 			on_count += 1
 	# The RGB strips, TV and monitor keep glowing, so even "off" isn't pitch black.
-	_env.ambient_light_energy = 0.08 + 0.1 * on_count
+	var fx_off := settings == null or settings.graphics == "battery"
+	# Battery saver switches the wall-wash lights off: a little more ambient makes up for them.
+	_env.ambient_light_energy = 0.08 + 0.1 * on_count + (0.07 if fx_off else 0.0)
 
 
 func _spawn_player() -> void:
@@ -304,6 +313,7 @@ func rebuild_games() -> void:
 		exes.append(game["exe"])
 	game_monitor.set_games(exes)
 	_sync_running()
+	_apply_light_quality()  # the shelves were rebuilt with their lights
 
 
 func _make_shelf(node_name: String, layout: String, width: float, xform: Transform3D) -> StaticBody3D:
@@ -484,6 +494,21 @@ func _build_menu() -> void:
 	_menu_controls["invert_y"] = _menu_check(box, "Invert mouse Y")
 	_menu_controls["show_hints"] = _menu_check(box, "Show controls at the top")
 
+	var graphics_row := HBoxContainer.new()
+	box.add_child(graphics_row)
+	var graphics_label := Label.new()
+	graphics_label.text = "Graphics"
+	graphics_label.custom_minimum_size = Vector2(170, 0)
+	graphics_row.add_child(graphics_label)
+	var graphics := OptionButton.new()
+	graphics.add_item("Battery saver (lightest)")
+	graphics.add_item("Balanced")
+	graphics.add_item("High (reflections, bounce light)")
+	graphics.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	graphics.item_selected.connect(func(_index: int) -> void: _read_menu())
+	graphics_row.add_child(graphics)
+	_menu_controls["graphics"] = graphics
+
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 16)
@@ -545,6 +570,7 @@ func _open_menu() -> void:
 		_menu_controls[key].value_changed.emit(_menu_controls[key].value)  # refresh the number labels
 	_menu_controls["invert_y"].set_pressed_no_signal(settings.invert_y)
 	_menu_controls["show_hints"].set_pressed_no_signal(settings.show_hints)
+	_menu_controls["graphics"].select(LauncherSettings.GRAPHICS_MODES.find(settings.graphics))
 	_menu.get_meta("root").visible = true
 	_lock_input()
 
@@ -565,6 +591,7 @@ func _read_menu() -> void:
 	settings.volume = _menu_controls["volume"].value
 	settings.invert_y = _menu_controls["invert_y"].button_pressed
 	settings.show_hints = _menu_controls["show_hints"].button_pressed
+	settings.graphics = LauncherSettings.GRAPHICS_MODES[maxi(0, _menu_controls["graphics"].selected)]
 	_apply_settings()
 
 
@@ -574,6 +601,64 @@ func _apply_settings() -> void:
 	player.camera.fov = settings.fov
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(settings.volume, 0.0001)))
 	_hint_label.visible = settings.show_hints
+	apply_graphics()
+
+
+## Battery saver turns off the screen-space effects, shadows and decorative
+## lights, draws the 3D at 75% resolution (FSR upscaled) and caps at 30 fps.
+## Balanced keeps lights, shadows and ambient occlusion at 60 fps. High adds
+## reflections and bounce light at the monitor's refresh rate.
+func apply_graphics() -> void:
+	var mode := settings.graphics if settings else "battery"
+	var battery := mode == "battery"
+	var high := mode == "high"
+	_env.ssr_enabled = high
+	_env.ssil_enabled = high
+	_env.ssao_enabled = not battery
+	for level in 7:  # fewer glow passes on battery
+		_env.set_glow_level(level, level >= 2 and level <= (3 if battery else 5))
+	var viewport := get_viewport()
+	viewport.msaa_3d = Viewport.MSAA_DISABLED if battery else Viewport.MSAA_2X
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if battery else Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale = 0.75 if battery else 1.0
+	viewport.positional_shadow_atlas_size = 2048 if mode == "balanced" else 4096
+	_apply_light_quality()
+	_update_power()
+
+
+func _apply_light_quality() -> void:
+	var battery := settings == null or settings.graphics == "battery"
+	for light: Light3D in find_children("*", "Light3D", true, false):
+		if not light.has_meta("wants_shadow"):
+			light.set_meta("wants_shadow", light.shadow_enabled)
+		light.shadow_enabled = bool(light.get_meta("wants_shadow")) and not battery
+	for light in get_tree().get_nodes_in_group("fx_lights"):
+		light.visible = not battery
+	_apply_ambient()
+
+
+## Draws nothing while a game runs in front or the window is minimised, and
+## slows right down when tabbed away; full speed only while you're in the room.
+func _update_power() -> void:
+	var minimised := DisplayServer.get_name() != "headless" \
+		and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
+	var hidden := minimised or (not _focused and game_monitor != null and not game_monitor.current().is_empty())
+	RenderingServer.render_loop_enabled = not hidden
+	if hidden:
+		Engine.max_fps = HIDDEN_FPS
+	elif not _focused:
+		Engine.max_fps = BACKGROUND_FPS
+	else:
+		Engine.max_fps = MODE_FPS.get(settings.graphics if settings else "battery", 30)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_focused = false
+		_update_power()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_focused = true
+		_update_power()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -776,6 +861,7 @@ func _launch_random_game() -> void:
 ## Puts what's running into the console and on the TV, and takes it out when it stops.
 func _sync_running() -> void:
 	var exe := game_monitor.current()
+	_update_power()
 	if exe.is_empty():
 		tv.clear_running()
 		if console.holds_running_game():
@@ -814,7 +900,11 @@ func _close_game(exe: String) -> void:
 	game_monitor.poll_soon()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_power_timer -= delta
+	if _power_timer <= 0.0:  # catches minimising, which sends no focus change on every system
+		_power_timer = 1.0
+		_update_power()
 	# A game the console started that never showed up as running: give the case back.
 	if not _pending_launch.is_empty() and Time.get_ticks_msec() / 1000.0 > _pending_deadline:
 		var case_body := _case_for_exe(_pending_launch)

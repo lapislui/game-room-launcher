@@ -221,6 +221,7 @@ func _build_tv_wall() -> void:
 	add_child(Build.box_mesh(Vector3(0.008, 0.02, 0.008), Build.glow_material(Color(1.0, 0.6, 0.2), 4.0), candle_pos + Vector3(0, 0.08, 0)))
 	var flame := OmniLight3D.new()
 	flame.name = "CandleLight"
+	flame.add_to_group("fx_lights")
 	flame.position = candle_pos + Vector3(0, 0.12, 0.02)
 	flame.light_color = Color(1.0, 0.55, 0.2)
 	flame.light_energy = 0.5

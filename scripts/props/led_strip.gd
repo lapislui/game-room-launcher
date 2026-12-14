@@ -7,6 +7,9 @@ extends MeshInstance3D
 
 const CYCLE_SECONDS := 12.0
 
+## Decorative lights that "battery" graphics switches off.
+const FX_LIGHTS := "fx_lights"
+
 var phase := 0.0
 var brightness := 3.0
 ## Alpha 0 = cycle the rainbow.
@@ -42,6 +45,7 @@ func setup(length: float, strip_phase: float, with_light := false, color := Colo
 			light.position = Vector3(-length / 2.0 + length * (i + 0.5) / count, -0.05, 0.16)
 			light.rotation.x = -PI / 2.0 + 0.32  # down, grazing the wall
 			light.light_cull_mask = light_mask
+			light.add_to_group(FX_LIGHTS)
 			add_child(light)
 			_lights.append(light)
 	_apply(0.0)

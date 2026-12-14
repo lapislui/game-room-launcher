@@ -59,6 +59,7 @@ func _run() -> void:
 	await _check_pc_and_arcade()
 	await _check_running_game()
 	_check_process_matching()
+	_check_graphics_and_power()
 
 	_check_library_roundtrip()
 	_check_recent_order()
@@ -138,6 +139,10 @@ func _check_menu() -> void:
 	_main._menu_controls["sensitivity"].value = 2.0
 	_main._menu_controls["invert_y"].button_pressed = true
 	_main._menu_controls["show_hints"].button_pressed = false
+	if _main._menu_controls["graphics"].selected != 0:
+		_fail("Graphics should start on Battery saver")
+	_main._menu_controls["graphics"].select(2)
+	_main._menu_controls["graphics"].item_selected.emit(2)
 	if absf(_player.camera.fov - 95.0) > 0.01:
 		_fail("FOV slider did not apply live (camera fov %.1f)" % _player.camera.fov)
 	if not _player.invert_y or absf(_player.sensitivity_scale - 2.0) > 0.01 or _main._hint_label.visible:
@@ -147,8 +152,8 @@ func _check_menu() -> void:
 		_fail("Esc did not close the menu")
 	var saved := LauncherSettings.new(TEST_SETTINGS)
 	saved.load_settings()
-	if absf(saved.fov - 95.0) > 0.01 or not saved.invert_y or saved.show_hints:
-		_fail("Menu settings were not saved (fov %.1f, invert %s, hints %s)" % [saved.fov, saved.invert_y, saved.show_hints])
+	if absf(saved.fov - 95.0) > 0.01 or not saved.invert_y or saved.show_hints or saved.graphics != "high":
+		_fail("Menu settings were not saved (fov %.1f, invert %s, hints %s, graphics %s)" % [saved.fov, saved.invert_y, saved.show_hints, saved.graphics])
 	_player.invert_y = false
 	_player.sensitivity_scale = 1.0
 
@@ -843,3 +848,50 @@ func _finish() -> void:
 	for f in _failures:
 		printerr("FAIL: ", f)
 	quit(1)
+
+## Battery saver strips the expensive effects; the window draws nothing while
+## a game runs in front of it.
+func _check_graphics_and_power() -> void:
+	var env: Environment = _main._env
+	var viewport := _main.get_viewport()
+	_main.settings.graphics = "high"
+	_main.apply_graphics()
+	var strip_light: Light3D = _main.get_tree().get_nodes_in_group("fx_lights")[0]
+	var ceiling: Light3D = _main.get_node("GameRoom/CeilingLight")
+	if not (env.ssr_enabled and env.ssil_enabled and env.ssao_enabled) or not strip_light.visible or not ceiling.shadow_enabled:
+		_fail("High graphics should have reflections, bounce light, AO, wall-wash lights and shadows")
+	if Engine.max_fps != 0:
+		_fail("High graphics should run at the monitor's refresh rate, max_fps=%d" % Engine.max_fps)
+
+	_main.settings.graphics = "balanced"
+	_main.apply_graphics()
+	if env.ssr_enabled or env.ssil_enabled or not env.ssao_enabled or Engine.max_fps != 60:
+		_fail("Balanced should keep only AO, at 60 fps")
+
+	_main.settings.graphics = "battery"
+	_main.apply_graphics()
+	if env.ssr_enabled or env.ssil_enabled or env.ssao_enabled:
+		_fail("Battery saver should switch every screen-space effect off")
+	if strip_light.visible or ceiling.shadow_enabled:
+		_fail("Battery saver should switch off decorative lights and shadows")
+	if viewport.scaling_3d_scale > 0.8 or viewport.msaa_3d != Viewport.MSAA_DISABLED or Engine.max_fps != 30:
+		_fail("Battery saver should draw at 75%% without MSAA, capped at 30 fps (fps %d)" % Engine.max_fps)
+	_main.rebuild_games()  # new shelves come with new lights: they must follow the mode too
+	for light in _main.get_tree().get_nodes_in_group("fx_lights"):
+		if light.visible and not light.is_queued_for_deletion():
+			_fail("A rebuilt shelf light ignored Battery saver: %s" % light.get_path())
+			break
+
+	# Tabbed out while a game runs: nothing is drawn.
+	_fake_processes = [{"pid": 4242, "name": "game", "path": ""}]
+	_main.game_monitor.poll_now()
+	_main._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	if RenderingServer.render_loop_enabled or Engine.max_fps != _main.HIDDEN_FPS:
+		_fail("With a game running in front, the room should stop drawing")
+	_fake_processes = []
+	_main.game_monitor.poll_now()
+	if not RenderingServer.render_loop_enabled or Engine.max_fps != _main.BACKGROUND_FPS:
+		_fail("Tabbed out with no game running, the room should draw slowly (fps %d)" % Engine.max_fps)
+	_main._notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	if Engine.max_fps != 30:
+		_fail("Back in the room it should run at the mode's rate again (fps %d)" % Engine.max_fps)
