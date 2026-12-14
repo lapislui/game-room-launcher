@@ -24,6 +24,7 @@ var cover_api_url := CoverArt.BASE_URL
 var library: GameLibrary
 var settings: LauncherSettings
 var cover_art: CoverArt
+var game_monitor: GameMonitor
 var player: CharacterBody3D
 var game_room: GameRoom
 var bedroom: Bedroom
@@ -58,6 +59,12 @@ var _result_checks: Array[CheckBox] = []
 var _result_entries: Array[Dictionary] = []
 var _scan_thread: Thread
 var _scan_interactive := false
+## A game the console just started that hasn't shown up as running yet.
+var _pending_launch := ""
+var _pending_deadline := 0.0
+var _last_running := ""
+
+const LAUNCH_TIMEOUT := 45.0  # seconds to wait for a started game to show up
 
 
 func _ready() -> void:
@@ -86,6 +93,11 @@ func _ready() -> void:
 	cover_art.progress.connect(_on_art_progress)
 	cover_art.batch_finished.connect(_on_art_finished)
 	add_child(cover_art)
+
+	game_monitor = GameMonitor.new()
+	game_monitor.name = "GameMonitor"
+	game_monitor.running_changed.connect(_sync_running)
+	add_child(game_monitor)
 
 	_games_root = Node3D.new()
 	_games_root.name = "Games"
@@ -164,6 +176,10 @@ func _build_rooms() -> void:
 	tv = game_room.tv
 	console = game_room.console
 	console.game_inserted.connect(_launch_case)
+	console.close_requested.connect(func(case_body: Node) -> void:
+		_close_game(case_body.exe_path if case_body != null and is_instance_valid(case_body) else game_monitor.current())
+	)
+	tv.close_requested.connect(func() -> void: _close_game(game_monitor.current()))
 	game_room.pc_monitor.library_requested.connect(_open_scan_dialog)
 	game_room.arcade.random_game_requested.connect(_launch_random_game)
 	game_room.light_switch.toggled.connect(_on_switch_toggled)
@@ -213,6 +229,7 @@ func rebuild_games() -> void:
 	if player.held and player.held.get("kind") != null:
 		player.release_held()
 	player.clear_focus()
+	console.forget()
 	for child in _games_root.get_children():
 		_games_root.remove_child(child)
 		child.queue_free()
@@ -258,6 +275,11 @@ func rebuild_games() -> void:
 	_refresh_tv_channels()
 	_refresh_posters()
 	game_room.pc_monitor.set_game_count(library.games.size())
+	var exes := []
+	for game in library.games:
+		exes.append(game["exe"])
+	game_monitor.set_games(exes)
+	_sync_running()
 
 
 func _make_shelf(node_name: String, layout: String, width: float, xform: Transform3D) -> StaticBody3D:
@@ -694,27 +716,89 @@ func _on_player_focus_changed(target: Node) -> void:
 		tv.preview(target.game_name, target.case_color, target.cover_texture)
 
 
-func _on_player_interacted(target: Node) -> void:
-	_launch_case(target)  # only game cases send this
+func _on_player_interacted(_target: Node) -> void:
+	pass  # game cases no longer launch on a tap: they go in the console
 
 
-## Tap E on a case, a case dropped into the console, or the arcade's pick.
+## A case that landed in the console (dropped in, thrown in, or the arcade's pick).
 func _launch_case(case_body: Node) -> void:
+	if game_monitor.is_running(case_body.exe_path):
+		_sync_running()  # already running: just show it
+		return
 	var error := GameLauncher.launch(case_body.exe_path)
 	if error.is_empty():
 		library.mark_played(case_body.exe_path)
-		show_toast("Launching %s..." % case_body.game_name)
+		show_toast("Starting %s..." % case_body.game_name)
 		tv.now_playing(case_body.game_name, case_body.case_color, case_body.cover_texture)
+		_pending_launch = case_body.exe_path
+		_pending_deadline = Time.get_ticks_msec() / 1000.0 + LAUNCH_TIMEOUT
+		game_monitor.poll_soon()
 	else:
 		show_toast(error, true)
+		console.eject()
 
 
 func _launch_random_game() -> void:
-	var cases := _all_cases()
+	if console.is_busy():
+		show_toast("%s is in the console. Close it first (E on the console)." % console.loaded_case.display_name, true)
+		return
+	var cases := _all_cases().filter(func(c: Node) -> bool: return not c.held)
 	if cases.is_empty():
 		show_toast("No games in the room yet. Use the PC to add some.", true)
 		return
-	_launch_case(cases.pick_random())
+	console.insert(cases.pick_random())
+
+
+## Puts what's running into the console and on the TV, and takes it out when it stops.
+func _sync_running() -> void:
+	var exe := game_monitor.current()
+	if exe.is_empty():
+		tv.clear_running()
+		if console.holds_running_game():
+			console.eject()
+		if not _last_running.is_empty():
+			var gone := _case_for_exe(_last_running)
+			show_toast("%s closed." % (gone.game_name if gone else _last_running.get_file().get_basename()))
+		_last_running = ""
+		return
+	if exe == _pending_launch:
+		_pending_launch = ""
+	var case_body := _case_for_exe(exe)
+	if case_body == null:
+		return
+	if exe != _last_running and not console.is_busy() and _pending_launch.is_empty():
+		library.mark_played(exe)  # started outside the launcher
+	_last_running = exe
+	if not case_body.held:
+		console.show_running(case_body)
+	tv.set_running(case_body.game_name, case_body.case_color, case_body.cover_texture, float(game_monitor.started_at[exe]))
+
+
+func _close_game(exe: String) -> void:
+	if exe.is_empty() or not game_monitor.is_running(exe):
+		return
+	var case_body := _case_for_exe(exe)
+	var title: String = case_body.game_name if case_body else exe.get_file().get_basename()
+	var error := game_monitor.close(exe)
+	if not error.is_empty():
+		show_toast("%s: %s" % [title, error], true)
+		return
+	show_toast("Asked %s to close. It can take a moment if it's saving." % title)
+	console.mark_closing()
+	tv.closing = true
+	tv.show_running()
+	game_monitor.poll_soon()
+
+
+func _process(_delta: float) -> void:
+	# A game the console started that never showed up as running: give the case back.
+	if not _pending_launch.is_empty() and Time.get_ticks_msec() / 1000.0 > _pending_deadline:
+		var case_body := _case_for_exe(_pending_launch)
+		if console.is_starting():
+			console.eject()
+		if case_body:
+			show_toast("%s started, but it doesn't show up as running, so it can't be closed from here." % case_body.game_name)
+		_pending_launch = ""
 
 
 func _on_player_remove_requested(target: Node) -> void:

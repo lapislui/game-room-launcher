@@ -1,11 +1,15 @@
 extends StaticBody3D
 ## A TV whose screen is a live 2D scene rendered through a SubViewport.
 ## Shows whichever game you look at, "Now playing" when one launches, and the
-## TV remote flips through every game in the room. E turns it on and off.
+## TV remote flips through every game in the room. While a game is running it
+## shows "RUNNING" with how long it's been going, and E asks the game to
+## close; otherwise E turns the TV on and off.
 ## Wall-mounted, its glow lights the room in the colour of what's on screen.
 
 const SCREEN_PIXELS := Vector2i(960, 540)
 const IDLE_COLOR := Color(0.12, 0.14, 0.22)
+
+signal close_requested
 
 var is_on := true
 var current_title := ""
@@ -21,6 +25,11 @@ var _title_label: Label
 var _screen_material: StandardMaterial3D
 var _glow: OmniLight3D
 var screen_size := Vector2(0.9, 0.52)
+## Set while a game runs: {"title", "color", "cover", "started"} (unix time).
+var running_game := {}
+var closing := false
+var _showing_running := false
+var _clock_timer := 0.0
 
 
 ## Front (+Z) is the screen. Wall-mounted: the origin is the screen's centre.
@@ -100,10 +109,17 @@ func _make_label(font_size: int) -> Label:
 
 
 func get_prompt() -> String:
+	if not running_game.is_empty():
+		if closing:
+			return "Waiting for %s to close...      [E]  Ask again" % running_game["title"]
+		return "[E]  Close %s" % running_game["title"]
 	return "[E]  Turn TV off" if is_on else "[E]  Turn TV on"
 
 
 func use(_player: Node) -> void:
+	if not running_game.is_empty():
+		close_requested.emit()
+		return
 	is_on = not is_on
 	Sfx.play_at(self, "click")
 	_glow.visible = is_on
@@ -121,7 +137,52 @@ func set_channels(games: Array[Dictionary]) -> void:
 
 
 func show_idle() -> void:
+	if not running_game.is_empty():
+		show_running()
+		return
 	_show("GAME ROOM", "Look at a game", IDLE_COLOR)
+
+
+func set_running(title: String, color: Color, cover: Texture2D, started_unix: float) -> void:
+	running_game = {"title": title, "color": color, "cover": cover, "started": started_unix}
+	closing = false
+	show_running()
+
+
+func clear_running() -> void:
+	running_game = {}
+	closing = false
+	_showing_running = false
+	show_idle()
+
+
+func show_running() -> void:
+	if running_game.is_empty():
+		return
+	_show(_running_top(), running_game["title"], Color(running_game["color"]).darkened(0.2), running_game["cover"])
+	_showing_running = true
+
+
+func _process(delta: float) -> void:
+	_clock_timer -= delta
+	if _showing_running and _clock_timer <= 0.0:
+		_clock_timer = 1.0
+		_top_label.text = _running_top()
+
+
+func _running_top() -> String:
+	if closing:
+		return "CLOSING..."
+	var seconds := maxi(0, int(Time.get_unix_time_from_system() - float(running_game["started"])))
+	return "RUNNING  " + clock_text(seconds)
+
+
+static func clock_text(seconds: int) -> String:
+	var hours := floori(seconds / 3600.0)
+	var minutes := floori(seconds / 60.0) % 60
+	if hours > 0:
+		return "%d:%02d:%02d" % [hours, minutes, seconds % 60]
+	return "%d:%02d" % [minutes, seconds % 60]
 
 
 func preview(title: String, color: Color, cover: Texture2D = null) -> void:
@@ -143,6 +204,7 @@ func next_channel() -> void:
 
 ## With cover art, the art carries the title, so the big title text is hidden.
 func _show(top: String, title: String, color: Color, cover: Texture2D = null) -> void:
+	_showing_running = false
 	current_title = title
 	_background.color = color
 	_glow.light_color = color.lightened(0.35)

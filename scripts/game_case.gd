@@ -83,7 +83,7 @@ static func _spine_text(title: String) -> String:
 
 
 func can_pick_up() -> bool:
-	return true
+	return not locked
 
 
 # Shrink the font until the longest word fits on one line, so titles wrap
@@ -127,4 +127,4 @@ func set_focused(focused: bool) -> void:
 
 
 func get_prompt() -> String:
-	return "[E]  Play %s      [Hold E]  Pick up      [X]  Remove" % game_name
+	return "%s      [Hold E]  Pick up, then drop it in the console      [X]  Remove" % game_name

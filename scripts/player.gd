@@ -154,7 +154,7 @@ func _on_interact_pressed() -> void:
 		stand_up()
 		_e_consumed = true
 	elif held:
-		if focused and focused.is_in_group("console") and held.get("kind") == "game":
+		if focused and focused.is_in_group("console") and held.get("kind") == "game" and not focused.is_busy():
 			var case_body := held
 			_release_held()
 			focused.insert(case_body)
@@ -176,11 +176,12 @@ func _on_interact_released() -> void:
 func _tap(target: Node) -> void:
 	if target.has_method("use"):
 		target.use(self)
-	elif "kind" in target:
-		interacted.emit(target)  # game case or Add/Scan stand
+	elif "kind" in target and target.get("kind") != "game":
+		interacted.emit(target)
+	# Game cases: a tap does nothing. Hold E to carry one to the console.
 
 
-# Things whose tap does something other than picking up (game cases launch).
+# Things a tap doesn't pick up: things with a use, and game cases (hold E for those).
 func _has_tap_action(target: Node) -> bool:
 	return target.has_method("use") or "kind" in target
 
@@ -361,6 +362,8 @@ func current_prompt() -> String:
 		return "[E]  Stand up"
 	if held:
 		if focused and focused.is_in_group("console") and held.get("kind") == "game":
+			if focused.is_busy():
+				return "Close %s first      [E]  Drop" % focused.loaded_case.display_name
 			return "[E]  Insert %s" % held.display_name
 		var extra := held.get_held_prompt()
 		return (extra + "      " if not extra.is_empty() else "") + "[E]  Drop      [LMB]  Throw"

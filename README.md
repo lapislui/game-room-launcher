@@ -2,7 +2,7 @@
 
 [![Test and build](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml)
 
-A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw.
+A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The launcher knows when a game is running, however you started it, and can close it for you. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw.
 
 ![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, sofa, PC desk, arcade cabinet](docs/room.png)
 
@@ -32,11 +32,11 @@ To build the .exe yourself: install the 4.8 export templates (Editor > Manage Ex
 
 **The game room.** Plastered walls and carpet, RGB LED strips around the ceiling that flow through the colours, a "GAME ON" neon sign over a wall-mounted TV with bias lighting, a media stand with the console and a controller, a leather sofa under a pendant lamp, a coffee table and a velvet bean bag on a rug, a PC desk with an arm lamp, a succulent and a rubber duck (pick it up, throw it), an arcade cabinet, potted plants, a dartboard, a wall clock, a floor lamp, and three framed posters that show the covers of your three most recently played games.
 
-- **The TV** shows whichever game you look at, "Now playing" when one launches, and its glow tints the room in the colour on screen. The TV remote (in the bedroom) flips it through every game in the room.
-- **The console** on the media stand: carry a game case to it and press E, or just throw it in. The case slides into the slot, the game launches, and the case floats back to its shelf.
+- **The TV** shows whichever game you look at, and its glow tints the room in the colour on screen. While a game is running it shows "RUNNING" and how long it's been going, and E on the TV closes the game. The TV remote (in the bedroom) flips it through every game in the room.
+- **The console** on the media stand: carry a game case to it and press E, or just throw it in. The case slides into the slot and the game starts. The case stays in the slot for as long as the game runs; E on the console closes the game, and once it has exited the case floats back to its shelf.
 - **The ledges** beside the TV hold your 20 most recently played games face-out. Everything else stands spine-out in bookcases, filled from eye level. Hold E on a case to take it off the shelf: it turns its cover towards you. Press E on a shelf to put back any of its cases you left lying around.
 - **The PC** opens the game library: add one game by picking its .exe, scan for games, and set the cover art key.
-- **The arcade cabinet** launches a random game from your library.
+- **The arcade cabinet** drops a random game from your library into the console.
 
 **The bedroom**, through the door: wood floor, a bed with linen sheets, a knitted blanket and throw pillows that you can sit on, a dresser with three working drawers, a nightstand with a drawer (the TV remote is in it, and things in drawers ride along when you open them), a boombox playing a chiptune loop generated in code, an alarm clock, a bedside lamp, a ceiling fan that turns, a wall clock, a rug, a poster, and a window onto a moonlit night.
 
@@ -52,7 +52,7 @@ The furniture, decor and surfaces use free CC0 photo-scanned textures and models
 | Mouse | Look |
 | Shift | Sprint |
 | Space | Jump |
-| E (tap) | Use what you're looking at: play a game, open a door or drawer, flip a switch, turn the TV or radio on, sit down, open the PC library, play the arcade. Small things (controller, mug, book, remote) get picked up |
+| E (tap) | Use what you're looking at: open a door or drawer, flip a switch, turn the TV or radio on, sit down, open the PC library, play the arcade, close the running game (console or TV). Small things (controller, mug, book, remote) get picked up. Game cases don't react to a tap: hold E to carry one to the console |
 | E (hold) | Take a game case off its shelf |
 | E (carrying) | Drop it. At the console with a game case: insert it and play |
 | Left mouse | Throw what you're carrying |
@@ -85,9 +85,17 @@ For every game the launcher searches SteamGridDB by name, takes the best match, 
 
 ## How launching works
 
+A game only starts from the console: drop or throw its case in.
+
 Games start with their own folder as the working directory, because many games only find their data files that way. On Windows the launcher hands the job to PowerShell and .NET `ProcessStartInfo`, with literal paths, so brackets and apostrophes in folder names (common in repacks) are safe.
 
 Games start directly (CreateProcess), the way Steam and Playnite start them. Starting them through the Windows shell instead would make Windows show "Open File - Security Warning" for every game whose files came out of a downloaded zip. The shell is only used where it's needed: for `.lnk` shortcuts, and as a fallback for games that must run as administrator (CreateProcess fails with error 740), which then get the normal UAC prompt.
+
+## Running games
+
+Every 3 seconds, on a background thread, the launcher lists the computer's processes (PowerShell `Get-Process`) and checks them against your library. A game counts as running when a process has the same name as its .exe, or runs from inside the game's own folder. The folder check catches games whose .exe only starts the real one (`Game.exe` starting `Binaries/Win64/Game-Win64-Shipping.exe`). It is skipped for shared folders like `C:/Games` or `Program Files`, so one game can't claim every other game in them. That way a game counts whether you started it here, from Steam or from a desktop shortcut, and a game that's already running when the launcher opens goes straight into the console.
+
+Closing is always the normal kind: the launcher runs `taskkill` without `/F`, which sends the game's windows the same close message as clicking X, so the game can save. It never force-kills. Some games ask "are you sure?" or ignore the request; then the console and TV keep saying they're waiting, and E asks again. A game running as administrator can't be closed by a launcher that isn't. A game that never shows up as running within 45 seconds of starting (one that hands off to a process outside its folder) has its case given back.
 
 ## Tests
 
@@ -99,7 +107,7 @@ Run everything locally with one command (needs Python 3 for the mock API server)
 GODOT=/path/to/godot tests/run_tests.sh
 ```
 
-**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E launches; holding E picks a case up and it turns to face you; inserting it into the console launches it and it floats back; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade launches something. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
+**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
 
 **The cover art test** talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading.
 
@@ -122,6 +130,7 @@ scripts/props/            pickable, shelf (ledge/bookcase), door, drawer, light_
 scripts/build.gd          Geometry helpers (box/cylinder meshes and shapes, materials)
 scripts/game_library.gd   games.json: load/save/add/remove, recently played, name guessing
 scripts/game_launcher.gd  Starts a game in its own folder (PowerShell + ProcessStartInfo)
+scripts/game_monitor.gd   Which library games are running, and closing them the normal way
 scripts/game_scanner.gd   Finds games in scan folders and the Windows registry
 scripts/cover_art.gd      SteamGridDB lookups, downloads and the on-disk cover cache
 scripts/sfx.gd            Sound effects synthesized in code

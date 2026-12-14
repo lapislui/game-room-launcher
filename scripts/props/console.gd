@@ -1,15 +1,19 @@
 extends StaticBody3D
 ## The game console (Poly Haven's gaming_console model, CC0) on the media
-## stand. Carry a game case here and press E, or throw
-## one at it: the case slides into the slot, the game launches, and the case
-## floats back to its shelf.
+## stand. Drop a game case into it (carry one here and press E, or throw it
+## in): the case slides into the slot and the game starts. The case stays in
+## the slot for as long as the game runs; E on the console asks the game to
+## close, and the case floats back to its shelf once the game has exited.
 
 signal game_inserted(case_body: Pickable)
+signal close_requested(case_body: Pickable)
+
+enum State { IDLE, STARTING, RUNNING, CLOSING }
 
 const BODY_SIZE := Vector3(0.34, 0.13, 0.3)
-const RETURN_DELAY := 1.4
 
-var _busy := false
+var state := State.IDLE
+var loaded_case: Pickable
 var _slot_light: StandardMaterial3D
 
 
@@ -38,17 +42,84 @@ func _ready() -> void:
 
 
 func get_prompt() -> String:
-	return "Carry a game case here (hold E on one) and press E to play it"
+	match state:
+		State.STARTING:
+			return "Starting %s..." % _title()
+		State.RUNNING:
+			return "[E]  Close %s" % _title()
+		State.CLOSING:
+			return "Waiting for %s to close...      [E]  Ask again" % _title()
+	return "Drop a game case in here to play it (hold E on a case to carry it)"
+
+
+func use(_player: Node) -> void:
+	if state == State.RUNNING or state == State.CLOSING:
+		close_requested.emit(loaded_case)
 
 
 func is_busy() -> bool:
-	return _busy
+	return state != State.IDLE
 
 
+func is_starting() -> bool:
+	return state == State.STARTING
+
+
+func holds_running_game() -> bool:
+	return state == State.RUNNING or state == State.CLOSING
+
+
+## A case dropped or thrown in: slide it into the slot and start the game.
 func insert(case_body: Pickable) -> void:
-	if _busy or case_body == null or case_body.get("kind") != "game":
+	if is_busy() or case_body == null or case_body.get("kind") != "game":
 		return
-	_busy = true
+	_load(case_body, State.STARTING, func() -> void:
+		Sfx.play_at(self, "chime")
+		game_inserted.emit(case_body)
+	)
+
+
+## The game is running (started here or anywhere else): its case sits in the slot.
+func show_running(case_body: Pickable) -> void:
+	if case_body == loaded_case:
+		if state != State.CLOSING:
+			state = State.RUNNING
+		_set_light(true)
+		return
+	if loaded_case != null and is_instance_valid(loaded_case):
+		loaded_case.locked = false
+		loaded_case.return_home()
+	_load(case_body, State.RUNNING, Callable())
+
+
+func mark_closing() -> void:
+	if state == State.RUNNING:
+		state = State.CLOSING
+
+
+## The game exited, didn't start, or is gone from the library: case goes home.
+func eject() -> void:
+	if loaded_case != null and is_instance_valid(loaded_case):
+		loaded_case.locked = false
+		loaded_case.return_home()
+	loaded_case = null
+	state = State.IDLE
+	_set_light(false)
+
+
+## The cases are being rebuilt: drop the reference without moving anything.
+func forget() -> void:
+	loaded_case = null
+	state = State.IDLE
+	_set_light(false)
+
+
+func _load(case_body: Pickable, new_state: State, on_seated: Callable) -> void:
+	if case_body.held:
+		return
+	loaded_case = case_body
+	state = new_state
+	case_body.locked = true
 	case_body.freeze = true
 	case_body.linear_velocity = Vector3.ZERO
 	case_body.angular_velocity = Vector3.ZERO
@@ -62,14 +133,18 @@ func insert(case_body: Pickable) -> void:
 	tween.tween_property(case_body, "global_transform", above, 0.35)
 	tween.tween_property(case_body, "global_transform", inside, 0.3)
 	tween.tween_callback(func() -> void:
-		Sfx.play_at(self, "chime")
-		game_inserted.emit(case_body)
+		_set_light(true)
+		if on_seated.is_valid():
+			on_seated.call()
 	)
-	tween.tween_interval(RETURN_DELAY)
-	tween.tween_callback(func() -> void:
-		case_body.return_home()
-		_busy = false
-	)
+
+
+func _set_light(running: bool) -> void:
+	_slot_light.emission = Color(0.2, 1.0, 0.45) if running else Color(0.3, 0.7, 1.0)
+
+
+func _title() -> String:
+	return loaded_case.display_name if loaded_case != null and is_instance_valid(loaded_case) else "the game"
 
 
 func _on_body_entered(body: Node3D) -> void:

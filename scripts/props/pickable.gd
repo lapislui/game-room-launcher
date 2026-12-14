@@ -13,6 +13,18 @@ var face_camera := false
 ## Where return_home() puts it back. Captured when it first enters the tree.
 var home_transform: Transform3D
 var _home_set := false
+## Held in place by something (a game case in the console): can't be picked
+## up, and doesn't block the view ray, so looking at it focuses what holds it.
+var locked := false:
+	set(value):
+		locked = value
+		if value:
+			if collision_layer != 0:
+				_saved_layer = collision_layer
+			collision_layer = 0
+		elif collision_layer == 0:
+			collision_layer = _saved_layer
+var _saved_layer := 1
 var _saved_gravity := 1.0
 var _saved_angular_damp := 0.0
 
@@ -35,7 +47,7 @@ func _ready() -> void:
 
 
 func can_pick_up() -> bool:
-	return true
+	return not locked
 
 
 func get_prompt() -> String:

@@ -17,6 +17,10 @@ const TEST_COVERS := "user://test_covers"
 var _main: Node3D
 var _player: CharacterBody3D
 var _failures: Array[String] = []
+## What the fake process list returns (the test plays the part of Windows).
+var _fake_processes: Array = []
+var _closed_pids: Array = []
+var _close_result := ""
 
 
 func _initialize() -> void:
@@ -32,6 +36,11 @@ func _run() -> void:
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"  # never touch the real API from tests
 	root.add_child(_main)
+	_main.game_monitor.auto_poll = false
+	_main.game_monitor.lister = func() -> Array: return _fake_processes
+	_main.game_monitor.closer = func(pids: Array) -> String:
+		_closed_pids = pids.duplicate()
+		return _close_result
 	_player = _main.get_node("Player")
 	await _frames(90)
 
@@ -47,7 +56,9 @@ func _run() -> void:
 	_check_seats()
 	_check_radio_and_remote()
 	await _check_menu()
-	_check_pc_and_arcade()
+	await _check_pc_and_arcade()
+	await _check_running_game()
+	_check_process_matching()
 
 	_check_library_roundtrip()
 	_check_recent_order()
@@ -254,16 +265,18 @@ func _check_focus_and_tap() -> void:
 		_fail("Looking at the first case did not focus it (focused=%s)" % str(_player.focused))
 		return
 	var prompt: String = _main._prompt_label.text
-	if not prompt.contains("Play Test Game One") or not prompt.contains("Hold E"):
-		_fail("HUD prompt is '%s', expected play + hold hints" % prompt)
+	if not prompt.contains("Test Game One") or not prompt.contains("Hold E") or prompt.contains("[E]  Play"):
+		_fail("HUD prompt is '%s', expected the title and the hold hint, no tap-to-play" % prompt)
 	if _main.tv.current_title != "Test Game One":
 		_fail("TV should preview the focused game, shows '%s'" % _main.tv.current_title)
 	if _main.tv._cover_rect.texture == null:
 		_fail("TV should show the focused game's cover art")
 
-	_player._tap(case_body)  # tap E
-	if not String(_main._toast_label.text).begins_with("File not found"):
-		_fail("Tapping E on a case should try to launch it, toast says '%s'" % _main._toast_label.text)
+	_main._toast_label.text = ""
+	_player._on_interact_pressed()  # tap E
+	_player._on_interact_released()
+	if not String(_main._toast_label.text).is_empty() or _player.held != null:
+		_fail("Tapping E on a case should do nothing (toast '%s', held %s)" % [_main._toast_label.text, str(_player.held)])
 
 
 func _check_carry_and_console() -> void:
@@ -457,8 +470,88 @@ func _check_pc_and_arcade() -> void:
 
 	_main._toast_label.text = ""
 	_main.game_room.arcade.use(_player)
+	if not _main.console.is_busy():
+		_fail("The arcade should put a random game in the console")
+	await _seconds(1.0)
 	if not String(_main._toast_label.text).begins_with("File not found"):
-		_fail("The arcade should launch a random game, toast says '%s'" % _main._toast_label.text)
+		_fail("The arcade's game should launch from the console, toast says '%s'" % _main._toast_label.text)
+	if _main.console.is_busy():
+		_fail("A game that fails to start should come back out of the console")
+	await _seconds(0.8)
+
+
+## A game running (however it was started) sits in the console and on the TV;
+## E closes it the normal way, and its case goes home once it has exited.
+func _check_running_game() -> void:
+	var case_body := _first_case()
+	var console: Node = _main.console
+	var exe: String = case_body.exe_path
+	_fake_processes = [{"pid": 4242, "name": "game", "path": "C:\\Games\\Test Game One\\game.exe"}]
+	_main.game_monitor.poll_now()
+	if not _main.game_monitor.is_running(exe):
+		_fail("Monitor should see Test Game One running")
+		return
+	await _seconds(0.9)
+	if console.loaded_case != case_body or not console.holds_running_game():
+		_fail("A running game's case should sit in the console")
+	if case_body.can_pick_up():
+		_fail("The case in the console should be locked while the game runs")
+	if not String(console.get_prompt()).contains("Close Test Game One"):
+		_fail("Console prompt while running is '%s'" % console.get_prompt())
+	if _main.tv.current_title != "Test Game One" or not String(_main.tv._top_label.text).begins_with("RUNNING"):
+		_fail("TV should show RUNNING Test Game One, shows '%s' / '%s'" % [_main.tv._top_label.text, _main.tv.current_title])
+	if not String(_main.tv.get_prompt()).contains("Close Test Game One"):
+		_fail("TV prompt while running is '%s'" % _main.tv.get_prompt())
+
+	# Looking at the slot focuses the console, not the locked case.
+	_aim_at(console.global_position + Vector3(0, 0.12, 0), console.global_basis.z, 1.0)
+	await _frames(15)
+	if _player.focused != console:
+		_fail("Looking at the console with a game in it should focus the console (focused=%s)" % str(_player.focused))
+
+	_close_result = "Windows won't let the launcher close it."
+	console.use(_player)
+	if not String(_main._toast_label.text).contains("won't let"):
+		_fail("A refused close should say why, toast says '%s'" % _main._toast_label.text)
+	_close_result = ""
+	_main.tv.use(_player)  # E on the TV
+	if _closed_pids != [4242]:
+		_fail("Closing should ask the game's process to close, asked %s" % str(_closed_pids))
+	if not String(console.get_prompt()).contains("Waiting for Test Game One"):
+		_fail("Console should say it's waiting for the game to close, says '%s'" % console.get_prompt())
+	if not String(_main.tv._top_label.text).begins_with("CLOSING"):
+		_fail("TV should say CLOSING, says '%s'" % _main.tv._top_label.text)
+
+	_fake_processes = []
+	_main.game_monitor.poll_now()
+	if console.is_busy() or case_body.locked:
+		_fail("Console should let go of the case once the game has exited")
+	if not String(_main._toast_label.text).contains("Test Game One closed"):
+		_fail("Toast after exit says '%s'" % _main._toast_label.text)
+	if not _main.tv.running_game.is_empty():
+		_fail("TV should stop showing the game once it has exited")
+	await _seconds(0.9)
+	if not case_body.is_home():
+		_fail("Case should float back to its shelf after the game exits")
+	if _main.tv.clock_text(65) != "1:05" or _main.tv.clock_text(3725) != "1:02:05":
+		_fail("TV clock text is wrong: %s / %s" % [_main.tv.clock_text(65), _main.tv.clock_text(3725)])
+
+
+func _check_process_matching() -> void:
+	var exe := "C:/Games/Test Game One/game.exe"
+	var stub := [{"pid": 7, "name": "Game-Win64-Shipping", "path": "C:\\Games\\Test Game One\\Binaries\\Win64\\Game-Win64-Shipping.exe"}]
+	if GameMonitor.matching_pids(exe, stub) != [7]:
+		_fail("A process inside the game's folder should count as the game")
+	if GameMonitor.matching_pids(exe, [{"pid": 8, "name": "GAME", "path": ""}]) != [8]:
+		_fail("Matching by exe name should ignore case and work without a path")
+	var loose := [{"pid": 9, "name": "other", "path": "C:\\Games\\Other\\other.exe"}]
+	if not GameMonitor.matching_pids("C:/Games/loose.exe", loose).is_empty():
+		_fail("A game sitting directly in C:/Games must not claim every game under it")
+	if GameMonitor.matching_pids(exe, [{"pid": 10, "name": "game", "path": ""}], 10) != []:
+		_fail("The launcher's own process should never count")
+	var parsed := GameMonitor.parse_process_list("123|game|C:\\x\\game.exe\r\n456|System|\r\nnot a line\r\n")
+	if parsed.size() != 2 or parsed[0]["pid"] != 123 or parsed[1]["path"] != "":
+		_fail("Process list parsing is wrong: %s" % str(parsed))
 
 
 func _check_recent_order() -> void:
