@@ -1,6 +1,6 @@
 extends StaticBody3D
 ## A pump at the fuel station. Park the car next to it and press E to fill up
-## (free for now: money comes with the unlocks phase). Holding the jerrycan,
+## (fuel is free: nothing in the game costs anything). Holding the jerrycan,
 ## RMB on the pump refills that instead.
 
 const REACH := 7.0  # how close the car must be
