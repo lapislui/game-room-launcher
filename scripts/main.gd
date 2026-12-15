@@ -17,6 +17,13 @@ const ShelfScript := preload("res://scripts/props/shelf.gd")
 ## Overridable before the node enters the tree (the smoke test uses its own files).
 var library_path := GameLibrary.DEFAULT_PATH
 var settings_path := LauncherSettings.DEFAULT_PATH
+var save_path := SaveGame.DEFAULT_PATH
+## Loads the last save on start (tests switch this off for the first run).
+var load_save_on_start := true
+var save_game: SaveGame
+var _autosave_timer := AUTOSAVE_SECONDS
+var _reset_armed_until := 0.0
+const AUTOSAVE_SECONDS := 60.0
 var scan_on_startup := true
 var cover_cache_dir := CoverArt.CACHE_DIR
 var cover_api_url := CoverArt.BASE_URL
@@ -120,6 +127,13 @@ func _ready() -> void:
 	add_child(_games_root)
 	rebuild_games()
 	cover_art.fetch_missing(library.games)
+
+	save_game = SaveGame.new(save_path)
+	SaveGame.tag_objects(self)
+	if load_save_on_start and save_game.load_into(self):
+		show_toast("Welcome back.")
+	elif not save_game.last_error.is_empty():
+		show_toast(save_game.last_error, true)
 
 	if scan_on_startup:
 		_start_scan(false)
@@ -579,8 +593,24 @@ func _build_menu() -> void:
 	var quit_button := Button.new()
 	quit_button.text = "Quit launcher"
 	quit_button.custom_minimum_size = Vector2(140, 40)
-	quit_button.pressed.connect(func() -> void: get_tree().quit())
+	quit_button.pressed.connect(func() -> void:
+		save_now()
+		get_tree().quit()
+	)
+	var reset_button := Button.new()
+	reset_button.text = "Start over (reset the house and island)"
+	reset_button.pressed.connect(func() -> void:
+		if Time.get_ticks_msec() / 1000.0 < _reset_armed_until:
+			reset_world()
+		else:
+			_reset_armed_until = Time.get_ticks_msec() / 1000.0 + 4.0
+			reset_button.text = "Click again to really start over"
+			get_tree().create_timer(4.0).timeout.connect(func() -> void:
+				reset_button.text = "Start over (reset the house and island)")
+	)
+	_menu_controls["reset"] = reset_button
 	buttons.add_child(quit_button)
+	box.add_child(reset_button)
 
 
 func _menu_slider(box: VBoxContainer, text: String, min_value: float, max_value: float, step: float, fmt: String, display_scale := 1.0) -> HSlider:
@@ -725,7 +755,9 @@ func _update_power() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_now()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_focused = false
 		_update_power()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
@@ -913,6 +945,7 @@ func _launch_case(case_body: Node) -> void:
 		tv.now_playing(case_body.game_name, case_body.case_color, case_body.cover_texture)
 		_pending_launch = case_body.exe_path
 		_pending_deadline = Time.get_ticks_msec() / 1000.0 + LAUNCH_TIMEOUT
+		save_now()  # you're off to play: keep the house as you left it
 		game_monitor.poll_soon()
 	else:
 		show_toast(error, true)
@@ -973,6 +1006,9 @@ func _close_game(exe: String) -> void:
 
 
 func _process(delta: float) -> void:
+	_autosave_timer -= delta
+	if _autosave_timer <= 0.0:
+		save_now()
 	if player and bedroom:
 		var target := 0.0 if is_indoors(player.global_position) else 1.0
 		_outdoors = move_toward(_outdoors, target, delta * 1.5)
@@ -1232,3 +1268,23 @@ func _on_results_confirmed() -> void:
 		cover_art.fetch_missing(library.games)
 	show_toast("Added %d game(s) to the room" % added)
 	_unlock_input()
+
+
+## Saves the house and island now (also every minute, when a game starts,
+## and on quitting).
+func save_now() -> bool:
+	_autosave_timer = AUTOSAVE_SECONDS
+	if save_game == null:
+		return false
+	var ok := save_game.save(self)
+	if not ok:
+		show_toast(save_game.last_error, true)
+	return ok
+
+
+## Forgets the save and builds everything fresh.
+func reset_world(reload := true) -> void:
+	save_game.delete()
+	load_save_on_start = false
+	if reload:
+		get_tree().reload_current_scene()

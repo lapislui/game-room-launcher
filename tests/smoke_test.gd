@@ -10,6 +10,7 @@ extends SceneTree
 const TEST_LIBRARY := "user://test_games.json"
 const TEST_LIBRARY_2 := "user://test_games_roundtrip.json"
 const TEST_SETTINGS := "user://test_settings.json"
+const TEST_SAVE := "user://test_save.json"
 const TEST_SETTINGS_2 := "user://test_settings_roundtrip.json"
 const SCAN_ROOT := "user://scan_test"
 const TEST_COVERS := "user://test_covers"
@@ -33,6 +34,8 @@ func _run() -> void:
 	_main = load("res://scenes/main.tscn").instantiate()
 	_main.library_path = TEST_LIBRARY
 	_main.settings_path = TEST_SETTINGS
+	_main.save_path = TEST_SAVE
+	_main.load_save_on_start = false
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"  # never touch the real API from tests
 	root.add_child(_main)
@@ -62,6 +65,7 @@ func _run() -> void:
 	_check_graphics_and_power()
 	await _check_world()
 	await _check_car()
+	await _check_save_load()
 
 	_check_library_roundtrip()
 	_check_recent_order()
@@ -1144,3 +1148,94 @@ func _check_car() -> void:
 	await _seconds(3.5)
 	if car.global_basis.y.dot(Vector3.UP) < 0.8:
 		_fail("The car should get back on its wheels after being flipped")
+
+## Save and load: change the house, save, build a fresh launcher from the save
+## and check it all came back; a broken save is ignored; Start over deletes it.
+func _check_save_load() -> void:
+	var main: Node = _main
+	var car: Car = main.car
+	main.day_night.paused = true
+	main.day_night.set_hour(21.25)
+	main.game_room.door.use(_player)
+	main.game_room.front_door.use(_player)
+	var drawer: Node = main.get_node("Bedroom/Dresser/Drawer1")
+	if not drawer.is_open:
+		drawer.use(_player)
+	if main.game_room.light_switch.is_on:
+		main.game_room.light_switch.use(_player)
+	if main.tv.is_on:
+		main.tv.use(_player)
+	if not main.bedroom.radio.is_on:
+		main.bedroom.radio.use(_player)
+	var mug: Pickable = main.get_node("Bedroom/Mug")
+	mug.global_position = Vector3(1.0, 0.6, 1.5)
+	var can: Pickable = main.find_child("Jerrycan", true, false)
+	can.litres = 4.0
+	await _seconds(1.2)
+	car.global_transform = Transform3D(Basis(Vector3.UP, 0.7), Vector3(30.0, main.world.island.height_at(30.0, 26.0) + 0.5, 26.0))
+	car.linear_velocity = Vector3.ZERO
+	car.fuel = 12.5
+	if not car.headlights_on:
+		car.toggle_headlights()
+	var book: Pickable = main.get_node("Bedroom/Book")
+	car.store(book)
+	await _seconds(1.0)
+	car.enter(_player)
+	var car_at := car.global_position
+	var mug_at := mug.global_position
+	if not main.save_now() or not FileAccess.file_exists(TEST_SAVE):
+		_fail("Saving should write the save file")
+		return
+
+	# A brand new launcher, loading that save.
+	car.try_exit()
+	main.queue_free()
+	await _frames(3)
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.library_path = TEST_LIBRARY
+	_main.settings_path = TEST_SETTINGS
+	_main.save_path = TEST_SAVE
+	_main.cover_cache_dir = TEST_COVERS
+	_main.cover_api_url = "http://127.0.0.1:1/api/v2"
+	_main.scan_on_startup = false
+	root.add_child(_main)
+	_main.game_monitor.auto_poll = false
+	_player = _main.get_node("Player")
+	await _frames(5)
+	var loaded: Node = _main
+	if absf(loaded.day_night.hour - 21.25) > 0.05:
+		_fail("The time of day should come back (%.2f)" % loaded.day_night.hour)
+	if not loaded.game_room.door.is_open or not loaded.game_room.front_door.is_open:
+		_fail("Open doors should still be open")
+	if not loaded.get_node("Bedroom/Dresser/Drawer1").is_open:
+		_fail("The open drawer should still be open")
+	if loaded.game_room.light_switch.is_on or loaded.tv.is_on or not loaded.bedroom.radio.is_on:
+		_fail("Lights, TV and radio should be as they were left")
+	if loaded.get_node("Bedroom/Mug").global_position.distance_to(mug_at) > 0.3:
+		_fail("The mug should be where it was left (%s vs %s)" % [loaded.get_node("Bedroom/Mug").global_position, mug_at])
+	if absf(loaded.find_child("Jerrycan", true, false).litres - 4.0) > 0.01:
+		_fail("The jerrycan should hold what it held")
+	var loaded_car: Car = loaded.car
+	if loaded_car.global_position.distance_to(car_at) > 1.0 or absf(loaded_car.fuel - 12.5) > 0.5 or not loaded_car.headlights_on:
+		_fail("The car should be where it was parked, with its fuel and lights (at %s, %.1f l)" % [loaded_car.global_position, loaded_car.fuel])
+	if loaded_car.cargo.size() != 1 or loaded_car.cargo[0].name != "Book":
+		_fail("The book should still be on the car's seat")
+	if _player.driving != loaded_car:
+		_fail("You saved in the car, so you should be back in the driver's seat")
+	loaded_car.try_exit()
+
+	# A broken save is ignored, with a message.
+	var file := FileAccess.open(TEST_SAVE, FileAccess.WRITE)
+	file.store_string("{ not json")
+	file.close()
+	var broken := SaveGame.new(TEST_SAVE)
+	if broken.load_into(loaded) or broken.last_error.is_empty():
+		_fail("A broken save should be refused with a message")
+
+	# Start over forgets the save.
+	loaded.save_now()
+	loaded.reset_world(false)
+	if FileAccess.file_exists(TEST_SAVE):
+		_fail("Start over should delete the save")
+	if loaded.bedroom.radio.is_on:
+		loaded.bedroom.radio.use(_player)  # stop the music before the test quits

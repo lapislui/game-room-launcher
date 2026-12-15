@@ -9,8 +9,12 @@ const RATE := 22050
 static var _cache := {}
 
 
+## Set while a saved game is being put back, so nothing clicks or slams.
+static var muted := false
+
+
 static func play_at(node: Node3D, sound: String, volume_db := 0.0, pitch := 1.0) -> void:
-	if node == null or not node.is_inside_tree():
+	if muted or node == null or not node.is_inside_tree():
 		return
 	var player := AudioStreamPlayer3D.new()
 	player.stream = stream(sound)
