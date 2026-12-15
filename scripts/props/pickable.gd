@@ -15,6 +15,8 @@ var home_transform: Transform3D
 var _home_set := false
 ## Held in place by something (a game case in the console): can't be picked
 ## up, and doesn't block the view ray, so looking at it focuses what holds it.
+## The player carrying this, while held.
+var holder: Node = null
 var locked := false:
 	set(value):
 		locked = value
@@ -61,6 +63,7 @@ func get_held_prompt() -> String:
 
 func on_picked_up(player: PhysicsBody3D) -> void:
 	held = true
+	holder = player
 	freeze = false
 	sleeping = false
 	_saved_gravity = gravity_scale
@@ -72,6 +75,7 @@ func on_picked_up(player: PhysicsBody3D) -> void:
 
 func on_released(player: PhysicsBody3D) -> void:
 	held = false
+	holder = null
 	gravity_scale = _saved_gravity
 	angular_damp = _saved_angular_damp
 	remove_collision_exception_with(player)

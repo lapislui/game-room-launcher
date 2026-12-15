@@ -16,6 +16,8 @@ const BUILDINGS := [
 ]
 const ROAD_Z := 26.0  # the road through town runs along here
 const LAMP_SPACING := 22.0
+## The fuel station's forecourt, south of the road at the west end of town.
+const STATION := Rect2(78.0, 30.0, 14.0, 10.0)
 
 var root: Node3D
 var night_lights: Array[Node3D] = []
@@ -31,6 +33,7 @@ func build(world: World) -> void:
 	for spec in BUILDINGS:
 		_build_building(spec)
 	_build_pavements()
+	_build_fuel_station()
 	_build_lamps()
 	world.night_lights.append_array(night_lights)
 
@@ -161,7 +164,7 @@ func _night_glow(building: Node3D, mesh: MeshInstance3D) -> void:
 
 func _build_pavements() -> void:
 	var concrete := Materials.surface("concrete")
-	var x0: float = Island.TOWN.position.x + 4.0
+	var x0: float = STATION.end.x + 1.0  # the station's forecourt meets the road west of here
 	var x1: float = Island.TOWN.end.x - 2.0
 	for z in [ROAD_Z - Island.ROAD_HALF_WIDTH - 1.2, ROAD_Z + Island.ROAD_HALF_WIDTH + 1.2]:
 		var curb := Build.static_box_mat("Pavement", Vector3(x1 - x0, 0.16, 2.4), Vector3((x0 + x1) / 2.0, Island.FLAT + 0.08 - 0.03, z), concrete)
@@ -180,6 +183,79 @@ func _build_pavements() -> void:
 		root.add_child(bin)
 
 
+# ---------------------------------------------------------------- fuel
+
+func _build_fuel_station() -> void:
+	var station := Node3D.new()
+	station.name = "FuelStation"
+	root.add_child(station)
+	var r := STATION
+	var y := Island.FLAT
+	var pad := Build.box_mesh(Vector3(r.size.x, 0.04, r.size.y + 3.5), Materials.surface("concrete", Color(0.7, 0.7, 0.72)), Vector3(r.get_center().x, y + 0.02, r.get_center().y - 1.75))
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	station.add_child(pad)
+	# Canopy on four posts, with a neon sign along the road side.
+	var metal := Materials.surface("metal", Color(0.8, 0.8, 0.84))
+	var canopy_y := y + 4.6
+	var canopy := Build.box_mesh(Vector3(r.size.x - 1.0, 0.4, 7.0), Build.material(Color(0.92, 0.92, 0.94), 0.4), Vector3(r.get_center().x, canopy_y, r.get_center().y))
+	station.add_child(canopy)
+	# A red stripe round the canopy's edge.
+	var stripe := Build.glow_material(Color(0.85, 0.15, 0.2), 0.8)
+	var cw := r.size.x - 0.9
+	for dz in [-3.55, 3.55]:
+		station.add_child(Build.box_mesh(Vector3(cw, 0.14, 0.04), stripe, Vector3(r.get_center().x, canopy_y - 0.05, r.get_center().y + dz)))
+	for dx in [-cw / 2.0, cw / 2.0]:
+		station.add_child(Build.box_mesh(Vector3(0.04, 0.14, 7.1), stripe, Vector3(r.get_center().x + dx, canopy_y - 0.05, r.get_center().y)))
+	var lights := Build.glow_material(Color(1.0, 0.98, 0.92), 0.7)
+	for x in [-4.0, 0.0, 4.0]:
+		var panel := Build.box_mesh(Vector3(1.6, 0.03, 0.8), lights, Vector3(r.get_center().x + x, canopy_y - 0.22, r.get_center().y))
+		_night_glow(station, panel)
+	var posts := StaticBody3D.new()
+	posts.name = "CanopyPosts"
+	station.add_child(posts)
+	for dx in [-1.0, 1.0]:
+		for dz in [-1.0, 1.0]:
+			var p := Vector3(r.get_center().x + dx * (r.size.x / 2.0 - 1.4), y, r.get_center().y + dz * 2.8)
+			posts.add_child(Build.box_mesh(Vector3(0.3, 4.6, 0.3), metal, p + Vector3(0, 2.3, 0)))
+			posts.add_child(Build.box_shape(Vector3(0.3, 4.6, 0.3), p + Vector3(0, 2.3, 0)))
+	var station_sign := Label3D.new()
+	station_sign.text = "FUEL"
+	station_sign.font_size = 160
+	station_sign.pixel_size = 0.007
+	station_sign.outline_size = 18
+	station_sign.modulate = Color(1.4, 0.3, 0.35)
+	station_sign.outline_modulate = Color(1.0, 0.1, 0.15, 0.45)
+	station_sign.shaded = false
+	station_sign.position = Vector3(r.get_center().x, canopy_y + 0.05, r.get_center().y - 3.56)
+	station_sign.rotation.y = PI  # faces the road (north)
+	station.add_child(station_sign)
+	# Two pumps on an island between the lanes.
+	station.add_child(Build.box_mesh(Vector3(8.0, 0.15, 1.0), Materials.surface("concrete"), Vector3(r.get_center().x, y + 0.075, r.get_center().y)))
+	for x in [-2.2, 2.2]:
+		var pump: Node3D = preload("res://scripts/vehicles/fuel_pump.gd").new()
+		pump.position = Vector3(r.get_center().x + x, y + 0.15, r.get_center().y)
+		pump.rotation.y = PI / 2.0  # screens face the lanes either side
+		station.add_child(pump)
+	var light := OmniLight3D.new()
+	light.position = Vector3(r.get_center().x, canopy_y - 1.4, r.get_center().y)
+	light.light_color = Color(1.0, 0.98, 0.92)
+	light.light_energy = 1.3
+	light.omni_range = 12.0
+	light.light_cull_mask = DayNight.OUTSIDE
+	light.visible = false
+	station.add_child(light)
+	night_lights.append(light)
+	# The kiosk behind.
+	var kiosk := StaticBody3D.new()
+	kiosk.name = "Kiosk"
+	kiosk.position = Vector3(r.get_center().x, y, r.end.y + 1.5)
+	station.add_child(kiosk)
+	kiosk.add_child(Build.box_mesh(Vector3(6.0, 3.0, 3.0), Materials.surface("town_plaster"), Vector3(0, 1.5, 0)))
+	kiosk.add_child(Build.box_shape(Vector3(6.0, 3.0, 3.0), Vector3(0, 1.5, 0)))
+	kiosk.add_child(Build.box_mesh(Vector3(3.6, 1.5, 0.04), Build.material(Color(0.04, 0.05, 0.07), 0.08), Vector3(0.6, 1.4, -1.52)))
+	_night_glow(kiosk, Build.box_mesh(Vector3(3.6, 1.5, 0.04), Build.glow_material(Color(1.0, 0.85, 0.6), 0.45), Vector3(0.6, 1.4, -1.525)))
+
+
 # ---------------------------------------------------------------- lamps
 
 func _build_lamps() -> void:
@@ -194,8 +270,10 @@ func _build_lamps() -> void:
 		var side := Vector2(-dir.y, dir.x) * (Island.ROAD_HALF_WIDTH + 1.0)
 		var t := 0.0
 		while t < length:
-			if travelled + t > 14.0:
-				var p := a + dir * t + side
+			var p := a + dir * t + side
+			# Not in the way of the driveway, where the car pulls out onto the road.
+			var by_driveway := p.distance_to(Vector2(HouseExterior.GARAGE.get_center().x, 27.0)) < 7.0
+			if travelled + t > 14.0 and not by_driveway:
 				spots.append(Vector3(p.x, 0, p.y))
 			t += LAMP_SPACING
 		travelled += length

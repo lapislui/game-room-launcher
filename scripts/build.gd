@@ -20,13 +20,14 @@ static func glow_material(color: Color, energy := 1.5) -> StandardMaterial3D:
 	return mat
 
 
-static func box_mesh(size: Vector3, mat: Material, pos := Vector3.ZERO) -> MeshInstance3D:
+static func box_mesh(size: Vector3, mat: Material, pos := Vector3.ZERO, rot := Vector3.ZERO) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	mesh.material = mat
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
 	instance.position = pos
+	instance.rotation = rot
 	return instance
 
 

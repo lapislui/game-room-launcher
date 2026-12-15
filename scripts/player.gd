@@ -40,6 +40,11 @@ var input_locked := false
 var focused: Node = null
 var held: Pickable = null
 var seated_on: Node = null
+## The car you're driving, if any: you ride along at its seat, it takes the controls.
+var driving: Node = null
+var _saved_layer := 1
+var _saved_mask := 1
+var _solid_again_in := 0
 var flashlight_on := false
 var sensitivity_scale := 1.0  # from the settings menu
 var invert_y := false
@@ -106,6 +111,15 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if input_locked:
 		return
+	if driving:  # the car reads the driving keys and the mouse; E gets out, Esc opens the menu
+		if event.is_action_pressed("menu"):
+			get_viewport().set_input_as_handled()
+			menu_requested.emit()
+		elif event.is_action_pressed("interact"):
+			driving.try_exit()
+		elif event.is_action_pressed("flashlight"):
+			toggle_flashlight()
+		return
 
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
@@ -154,7 +168,11 @@ func _on_interact_pressed() -> void:
 		stand_up()
 		_e_consumed = true
 	elif held:
-		if focused and focused.is_in_group("console") and held.get("kind") == "game" and not focused.is_busy():
+		if focused and focused.is_in_group("car") and focused.can_store():
+			var item := held
+			_release_held()
+			focused.store(item)
+		elif focused and focused.is_in_group("console") and held.get("kind") == "game" and not focused.is_busy():
 			var case_body := held
 			_release_held()
 			focused.insert(case_body)
@@ -280,6 +298,33 @@ func stand_up() -> void:
 	_body_shape.disabled = false
 
 
+
+## Called by the car: ride along in its driver's seat.
+func enter_car(car: Node) -> void:
+	clear_focus()
+	driving = car
+	_saved_layer = collision_layer
+	_saved_mask = collision_mask
+	collision_layer = 0
+	collision_mask = 0
+	camera.current = false
+	_update_prompt()
+
+
+func leave_car(car: Node, exit_at: Vector3) -> void:
+	driving = null
+	# Move out first, and only become solid again a couple of physics steps
+	# later, once the move has reached the physics engine: solid inside the car
+	# for even one step and the solver flings the car into the air.
+	global_position = exit_at
+	velocity = Vector3.ZERO
+	_solid_again_in = 3
+	var yaw := atan2(-car.global_basis.z.x, -car.global_basis.z.z)
+	rotation.y = yaw  # facing the way the car faces
+	head.rotation.x = 0.0
+	camera.current = true
+	_update_prompt()
+
 func toggle_flashlight() -> void:
 	flashlight_on = not flashlight_on
 	flashlight.visible = flashlight_on
@@ -288,6 +333,16 @@ func toggle_flashlight() -> void:
 # ---------------------------------------------------------------- per frame
 
 func _physics_process(delta: float) -> void:
+	if _solid_again_in > 0:
+		_solid_again_in -= 1
+		if _solid_again_in == 0:
+			collision_layer = _saved_layer
+			collision_mask = _saved_mask
+	if driving:
+		global_position = driving.seat_position() - Vector3(0, EYE_HEIGHT, 0)
+		velocity = Vector3.ZERO
+		_update_prompt()
+		return
 	if seated_on == null:
 		_move(delta)
 	_carry(delta)
@@ -358,9 +413,14 @@ func _has_prompt(target: Node) -> bool:
 
 
 func current_prompt() -> String:
+	if driving:
+		return driving.get_driving_hint()
 	if seated_on:
 		return "[E]  Stand up"
 	if held:
+		if focused and focused.is_in_group("car") and focused.can_store():
+			var hint := held.get_held_prompt()
+			return (hint + "      " if not hint.is_empty() else "") + "[E]  Put %s in the car" % held.display_name
 		if focused and focused.is_in_group("console") and held.get("kind") == "game":
 			if focused.is_busy():
 				return "Close %s first      [E]  Drop" % focused.loaded_case.display_name

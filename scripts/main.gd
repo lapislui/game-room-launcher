@@ -27,6 +27,7 @@ var cover_art: CoverArt
 var world: World
 var day_night: DayNight
 var nature: Nature
+var car: Car
 ## 0 = inside the house, 1 = outside (eased as you walk through a door).
 var _outdoors := 0.0
 var _indoor_ambient := 0.2
@@ -74,7 +75,9 @@ var _focused := true
 var _power_timer := 0.0
 ## Frame cap while you're in the room, per graphics mode (0 = the monitor's refresh rate).
 const MODE_FPS := {"battery": 30, "balanced": 60, "high": 0}
-const BACKGROUND_FPS := 10  # tabbed out, room still visible on another screen
+const BACKGROUND_FPS := 10
+const WALK_HINT := "WASD move   Shift sprint   Space jump   E use / hold E pick up   LMB throw   RMB use held item   F flashlight   X remove   Esc menu"
+const DRIVE_HINT := "W drive   S brake / reverse   A D steer   Space handbrake   C camera   L lights   R radio   E get out   Esc menu"  # tabbed out, room still visible on another screen
 const HIDDEN_FPS := 2  # minimised, or a game is running: nothing is drawn
 
 const LAUNCH_TIMEOUT := 45.0  # seconds to wait for a started game to show up
@@ -143,6 +146,9 @@ func _setup_input_map() -> void:
 		"interact": [KEY_E],
 		"remove_game": [KEY_X],
 		"flashlight": [KEY_F],
+		"car_camera": [KEY_C],
+		"car_headlights": [KEY_L],
+		"car_radio": [KEY_R],
 	}
 	for action: String in keys:
 		if InputMap.has_action(action):
@@ -243,6 +249,9 @@ func _build_world(bedroom_center: Vector3) -> void:
 	add_child(world)
 	var house := HouseExterior.new(bedroom_center.x + Bedroom.WINDOW_LEFT, bedroom_center.x + Bedroom.WINDOW_RIGHT)
 	world.build(house)
+	car = house.car
+	car.entered.connect(func(_p: Node) -> void: _hint_label.text = DRIVE_HINT)
+	car.exited.connect(func(_p: Node) -> void: _hint_label.text = WALK_HINT)
 	nature = Nature.new()
 	world.add_child(nature)
 	nature.build(world.island)
@@ -445,10 +454,7 @@ func _build_hud() -> void:
 
 	var hint := Label.new()
 	_hint_label = hint
-	hint.text = (
-		"WASD move   Shift sprint   Space jump   E use / hold E pick up   LMB throw   "
-		+ "RMB use held item   F flashlight   X remove   Esc menu"
-	)
+	hint.text = WALK_HINT
 	hint.position = Vector2(16, 12)
 	hint.modulate = Color(1, 1, 1, 0.85)
 	hint.add_theme_constant_override("outline_size", 5)
@@ -678,6 +684,8 @@ func apply_graphics() -> void:
 	var far: float = {"battery": 170.0, "balanced": 300.0, "high": 500.0}[mode]
 	if player:
 		player.camera.far = far
+	if car:
+		car.set_view_distance(far)
 	_env.fog_depth_begin = far * 0.35
 	_env.fog_depth_end = far * 0.95
 	if nature:

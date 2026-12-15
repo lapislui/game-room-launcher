@@ -30,7 +30,7 @@ static func stream(sound: String) -> AudioStreamWAV:
 
 
 static func names() -> Array[String]:
-	return ["click", "door_open", "door_close", "drawer", "pickup", "throw", "thud", "chime", "step", "sit"]
+	return ["click", "door_open", "door_close", "drawer", "pickup", "throw", "thud", "chime", "step", "sit", "engine"]
 
 
 static func _make(sound: String) -> AudioStreamWAV:
@@ -57,6 +57,16 @@ static func _make(sound: String) -> AudioStreamWAV:
 		"drawer":  # wood sliding on wood
 			samples = _lowpass(_render(0.35, func(t: float) -> float:
 				return rng.randf_range(-1, 1) * sin(PI * t / 0.35) * 0.9), 0.08)
+		"engine":  # a growly loop; the car bends its pitch with speed
+			samples = _lowpass(_render(1.0, func(t: float) -> float:
+				var base := fmod(t * 48.0, 1.0) * 2.0 - 1.0
+				var second := fmod(t * 96.0 + 0.3, 1.0) * 2.0 - 1.0
+				var thump := sin(TAU * 24.0 * t)
+				return base * 0.45 + second * 0.25 + thump * 0.3 + rng.randf_range(-1, 1) * 0.12), 0.25)
+			var looped := _to_wav(samples)
+			looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			looped.loop_end = samples.size()
+			return looped
 		"pickup":  # soft rising blip
 			samples = _render(0.08, func(t: float) -> float:
 				return sin(TAU * (320.0 + 2500.0 * t) * t) * 0.35 * exp(-t * 30.0))

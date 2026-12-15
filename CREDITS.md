@@ -60,5 +60,7 @@ Every texture and model in `assets/` comes from [Poly Haven](https://polyhaven.c
 - [wall_clock](https://polyhaven.com/a/wall_clock)
 - [wicker_basket_01](https://polyhaven.com/a/wicker_basket_01)
 - [wooden_crate_02](https://polyhaven.com/a/wooden_crate_02)
+- [metal_jerrycan_green](https://polyhaven.com/a/metal_jerrycan_green)
+- [old_tyre](https://polyhaven.com/a/old_tyre)
 
-Everything else (the room shells, house outside, terrain, trees, town buildings, shelves, TV, arcade, LED strips, sounds and radio music) is built in code. The sea's ripples are generated noise.
+Everything else (the room shells, house outside, terrain, trees, town buildings, the car, the fuel pumps, shelves, TV, arcade, LED strips, sounds and radio music) is built in code. The sea's ripples are generated noise.

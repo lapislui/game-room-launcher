@@ -9,6 +9,7 @@ extends RefCounted
 ## sits just outside them, on the outdoor render layer.
 
 const GarageDoorScript := preload("res://scripts/world/garage_door.gd")
+const JerrycanScript := preload("res://scripts/vehicles/jerrycan.gd")
 
 const CLAD := 0.05  # cladding thickness
 const ROOF_Y := 3.3
@@ -37,6 +38,7 @@ const MAILBOX_POS := Vector3(-2.3, 0.0, 19.4)
 var world: Node3D
 var bedroom_window: Rect2  # x0, y0 (bottom), width, height of the opening
 var garage_door: Node3D
+var car: Car
 var night_lights: Array[Node3D] = []
 
 
@@ -241,6 +243,19 @@ func _build_garage(root: Node3D) -> void:
 	inside_light.omni_range = 6.0
 	garage.add_child(inside_light)
 	garage.add_child(Build.box_mesh(Vector3(1.2, 0.04, 0.12), Build.glow_material(Color(0.95, 0.97, 1.0), 2.0), Vector3(g.get_center().x, h - 0.03, g.get_center().y)))
+
+	# The car, nose to the door; a jerrycan by the bench; old tyres in the corner.
+	car = Car.new()
+	car.position = Vector3(g.get_center().x, 0.5, g.get_center().y + 0.2)
+	garage.add_child(car)
+	var can: Pickable = JerrycanScript.new()
+	can.position = Vector3(g.get_center().x + 1.4, 0.05, z0 + 0.55)
+	garage.add_child(can)
+	for k in 3:
+		var tyre := Materials.model("old_tyre")
+		tyre.rotation.x = PI / 2.0
+		tyre.position = Vector3(x0 + 0.6, 0.09 + k * 0.17, z0 + 0.7)
+		garage.add_child(tyre)
 
 	garage_door = GarageDoorScript.new()
 	garage_door.setup(GARAGE_DOOR_WIDTH, GARAGE_DOOR_HEIGHT)

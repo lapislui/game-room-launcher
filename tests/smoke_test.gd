@@ -61,6 +61,7 @@ func _run() -> void:
 	_check_process_matching()
 	_check_graphics_and_power()
 	await _check_world()
+	await _check_car()
 
 	_check_library_roundtrip()
 	_check_recent_order()
@@ -1004,3 +1005,142 @@ func _check_world() -> void:
 	_player.velocity = Vector3.ZERO
 	door.use(_player)
 	_main.day_night.paused = false
+
+## The car: parked in the garage on its wheels; cargo; getting in; driving
+## out; cameras, lights, radio; no getting out at speed; fuel running out;
+## the jerrycan and the pump; righting itself.
+func _check_car() -> void:
+	var car: Car = _main.car
+	var garage_door: Node = _main.find_child("GarageDoor", true, false)
+	if car == null or not car.get_parent().name == "Garage":
+		_fail("The car should be in the garage")
+		return
+	if car._wheels_on_ground() < 4 or absf(car.global_position.y - 0.44) > 0.1:
+		_fail("The parked car should stand on its four wheels (y %.2f, %d wheels down)" % [car.global_position.y, car._wheels_on_ground()])
+	if not car.get_prompt().contains("Get in"):
+		_fail("Car prompt is '%s'" % car.get_prompt())
+
+	# Put something in it.
+	var pad: Pickable = _main.get_node("GameRoom/Gamepad")
+	_player.pick_up(pad)
+	_player.focused = car
+	if not _player.current_prompt().contains("Put"):
+		_fail("Holding something at the car should offer to put it in (prompt '%s')" % _player.current_prompt())
+	_player._on_interact_pressed()
+	_player._on_interact_released()
+	if car.cargo.size() != 1 or pad.get_parent() != car:
+		_fail("The gamepad should ride on the passenger seat")
+	var pad_offset := car.to_local(pad.global_position)
+
+	# Drive out of the garage.
+	if not garage_door.is_open:
+		garage_door.use(_player)
+	await _seconds(1.8)
+	_player.focused = car
+	car.use(_player)
+	if _player.driving != car or _player.get_viewport().get_camera_3d() != car.cockpit_camera:
+		_fail("Getting in should put you in the driver's seat, looking out of the windscreen")
+	if _main._hint_label.text != _main.DRIVE_HINT:
+		_fail("In the car, the controls hint should show the driving keys")
+	var start := car.global_position
+	var fuel_before := car.fuel
+	Input.action_press("move_forward")
+	await _seconds(1.2)
+	Input.action_release("move_forward")
+	var moved := car.global_position - start
+	if moved.z < 4.0 or car.speed_kmh() < 15.0:
+		_fail("W should drive the car out of the garage (moved %s, %d km/h)" % [moved, car.speed_kmh()])
+	if car.fuel >= fuel_before:
+		_fail("Driving should burn fuel")
+	if car.to_local(pad.global_position).distance_to(pad_offset) > 0.05:
+		_fail("The gamepad should ride along in the car")
+	if car.try_exit() or _player.driving != car:
+		_fail("You shouldn't be able to get out at speed")
+	if not _player.current_prompt().contains("Stop to get out"):
+		_fail("While moving the hint should say to stop first (prompt '%s')" % _player.current_prompt())
+
+	# Cameras, lights, radio.
+	car.toggle_camera()
+	if _player.get_viewport().get_camera_3d() != car.follow_camera:
+		_fail("C should switch to the chase camera")
+	car.toggle_camera()
+	car.toggle_headlights()
+	if not car._headlights[0].visible:
+		_fail("L should switch the headlights on")
+	car.toggle_headlights()
+	car.toggle_radio()
+	if not car._radio.playing:
+		_fail("R should play the radio")
+	car.toggle_radio()
+
+	# Brake to a stop and get out.
+	Input.action_press("move_back")
+	await _seconds(1.5)
+	Input.action_release("move_back")
+	Input.action_press("jump")  # handbrake
+	await _seconds(1.5)
+	Input.action_release("jump")
+	if not car.try_exit():
+		_fail("Stopped, you should be able to get out (%.1f km/h)" % car.speed_kmh())
+		return
+	await _frames(4)
+	if _player.driving != null or _player.collision_layer == 0 or _player.get_viewport().get_camera_3d() != _player.camera:
+		_fail("Getting out should give you your legs and eyes back")
+	if _main._hint_label.text != _main.WALK_HINT:
+		_fail("Out of the car, the controls hint should be the walking keys again")
+	if _player.global_position.distance_to(car.global_position) > 3.5:
+		_fail("You should get out right beside the car")
+
+	# Take the gamepad back out.
+	_player.pick_up(pad)
+	await _frames(3)
+	if pad.get_parent() == car or car.cargo.has(pad):
+		_fail("Picking the gamepad up should take it out of the car")
+	_player.drop_held()
+
+	# Out of fuel: the engine does nothing.
+	await _seconds(1.5)  # let it settle on the handbrake
+	car.fuel = 0.0
+	car.use(_player)
+	var parked_at := car.global_position
+	Input.action_press("move_forward")
+	await _seconds(1.0)
+	Input.action_release("move_forward")
+	if car.global_position.distance_to(parked_at) > 0.5:
+		_fail("With an empty tank the car shouldn't drive (moved %.2f m)" % car.global_position.distance_to(parked_at))
+	if not car.dashboard_text().contains("OUT OF FUEL"):
+		_fail("The dashboard should say it's out of fuel")
+	car.try_exit()
+
+	# The jerrycan.
+	var can: Pickable = _main.find_child("Jerrycan", true, false)
+	_player.pick_up(can)
+	_player.focused = car
+	if not _player.current_prompt().contains("Pour"):
+		_fail("Holding the jerrycan at the car should offer to pour (prompt '%s')" % _player.current_prompt())
+	can.use_held(_player)
+	if absf(car.fuel - 10.0) > 0.01 or can.litres > 0.0:
+		_fail("Pouring the jerrycan should put its 10 litres in (fuel %.1f)" % car.fuel)
+
+	# The pump: refills the can, fills the car.
+	var pump: Node3D = _main.get_tree().get_nodes_in_group("fuel_pump")[0]
+	_player.focused = pump
+	can.use_held(_player)
+	if can.litres < 10.0:
+		_fail("RMB at the pump should fill the jerrycan")
+	_player.drop_held()
+	car.global_transform = Transform3D(Basis(), pump.global_position + Vector3(3.0, 0.6, 0))
+	car.linear_velocity = Vector3.ZERO
+	await _seconds(0.5)
+	if not pump.get_prompt().contains("Fill up"):
+		_fail("Parked at the pump, it should offer to fill up (prompt '%s')" % pump.get_prompt())
+	pump.use(_player)
+	await _seconds(5.0)
+	if car.fuel < Car.FUEL_CAPACITY - 0.5:
+		_fail("The pump should fill the tank (%.1f litres)" % car.fuel)
+
+	# Rolled onto its roof: it rights itself.
+	car.global_transform = Transform3D(Basis(Vector3.FORWARD, PI), car.global_position + Vector3(0, 1.0, 0))
+	await _seconds(3.5)
+	if car.global_basis.y.dot(Vector3.UP) < 0.8:
+		_fail("The car should get back on its wheels after being flipped")

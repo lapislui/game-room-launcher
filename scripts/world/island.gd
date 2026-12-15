@@ -18,7 +18,7 @@ const RADIUS := 150.0  # land out to here, beach, then the sea floor drops
 
 ## Flat areas (x0, z0, x1, z1) with how far the slope back to the hills runs.
 const PLOT := Rect2(-18.0, -15.0, 44.0, 35.0)  # house, yard, garage
-const TOWN := Rect2(88.0, 2.0, 62.0, 52.0)
+const TOWN := Rect2(74.0, 2.0, 76.0, 52.0)  # the fuel station is at its west end
 const FLAT_BLEND := 14.0
 ## Road centre line, from in front of the house out to the town square.
 const ROAD := [Vector2(-9.0, 24.0), Vector2(15.0, 24.0), Vector2(45.0, 27.5), Vector2(75.0, 24.0), Vector2(100.0, 26.0), Vector2(146.0, 26.0)]

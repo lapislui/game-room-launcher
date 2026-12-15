@@ -2,7 +2,7 @@
 
 [![Test and build](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml)
 
-A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The launcher knows when a game is running, however you started it, and can close it for you. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw. Step out of the front door and the house sits on an island, with a yard and garage, a road into a small town, woods and hills, the sea, and a sun and moon going round.
+A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The launcher knows when a game is running, however you started it, and can close it for you. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw. Step out of the front door and the house sits on an island, with a yard and garage, a road into a small town, woods and hills, the sea, and a sun and moon going round. There's a sports car in the garage.
 
 ![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, sofa, PC desk, arcade cabinet](docs/room.png)
 
@@ -17,6 +17,8 @@ A game launcher you walk around in. Your installed PC games are real-size game c
 | ![The house, yard and garage](docs/house.png) | ![The front door open onto the yard](docs/front-door.png) |
 | **The hills** | **Town at night** |
 | ![Hills and woods](docs/hills.png) | ![The town street at night](docs/town-night.png) |
+| **On the road** | **Behind the wheel** |
+| ![The car on the road to town](docs/car.png) | ![The cockpit view](docs/cockpit.png) |
 
 *Renders from the project. Cover art in these shots is placeholder posters; in use it comes from SteamGridDB.*
 
@@ -56,6 +58,14 @@ A day lasts 24 minutes (a game hour a real minute). The sun rises in the east an
 
 Everything outside is generated when the launcher starts, from one height function (`scripts/world/island.gd`): noise hills inside an island mask, pressed flat under the plot, the road and the town. The same heights drive the terrain mesh, its collision, the road and where trees grow. Trees are low-poly and built in code, drawn with MultiMeshes in 60 m chunks; rocks, bushes and ferns are Poly Haven models.
 
+## The car
+
+A purple sports car waits in the garage (open the roller door with E). E on the car gets you in; you drive from the driver's seat, looking round the cabin with the mouse, or press C for a chase camera behind it. W accelerates, S brakes and then reverses, A and D steer, Space is the handbrake (the back end steps out), L the headlights, R the radio (the same chiptune as the bedroom's), E gets you out once you've stopped. The handling is arcade: grippy all-wheel drive, little body roll, downforce that grows with speed, steering that tightens at speed, and if it ends up on its roof it rolls itself back over after a couple of seconds.
+
+Anything you're carrying can go in it: look at the car and press E, and it rides on the passenger seat (four things at most); pick it up to take it out again.
+
+It runs on fuel: a 40 litre tank that lasts about four and a half minutes flat out, shown on the dashboard. Fill up at the station at the west end of town (park by a pump, get out, E on the pump), or carry the jerrycan from the garage to the car and press RMB to pour in its 10 litres; RMB at a pump fills the jerrycan again. With an empty tank the engine does nothing.
+
 ## Controls
 
 | Key | Action |
@@ -72,6 +82,20 @@ Everything outside is generated when the launcher starts, from one height functi
 | F | Flashlight |
 | X | Remove the game you're looking at from the room (it stays installed) |
 | Esc | Menu: mouse sensitivity, field of view, volume, invert Y, show/hide the controls bar, quit |
+
+In the car:
+
+| Key | Action |
+| --- | --- |
+| W | Accelerate |
+| S | Brake, then reverse |
+| A D | Steer |
+| Space | Handbrake |
+| Mouse | Look round the cabin |
+| C | Cockpit / chase camera |
+| L | Headlights |
+| R | Radio |
+| E | Get out (once stopped) |
 
 ## Adding games
 
@@ -127,7 +151,7 @@ Run everything locally with one command (needs Python 3 for the mock API server)
 GODOT=/path/to/godot tests/run_tests.sh
 ```
 
-**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. Outside: the world's parts are all there; the plot and town are flat and the sea floor is below the sea; the terrain collision matches the height map on the plot and up on the hills; the sun lights only the outside and no room light leaks out; you can walk out of the front door (the open doorway is really clear: the door's collision swings with it) and stand on the porch; outside, the ambient light becomes the sky's; 13:00 is day with the lamps off and 23:00 night with them on; the garage door rolls up; Battery saver draws less of the island than High. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
+**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. Outside: the world's parts are all there; the plot and town are flat and the sea floor is below the sea; the terrain collision matches the height map on the plot and up on the hills; the sun lights only the outside and no room light leaks out; you can walk out of the front door (the open doorway is really clear: the door's collision swings with it) and stand on the porch; outside, the ambient light becomes the sky's; 13:00 is day with the lamps off and 23:00 night with them on; the garage door rolls up; Battery saver draws less of the island than High. The car: parked in the garage on its four wheels; something you carry can be put in and rides along; getting in puts you in the cockpit with the driving controls shown; W drives it out of the garage and burns fuel; you can't get out at speed; C, L and R switch camera, headlights and radio; braking and the handbrake stop it, and you get out beside it on your feet; picking the cargo back up takes it out; with an empty tank it won't go; the jerrycan pours 10 litres and refills at a pump; parked at a pump it fills up; flipped on its roof, it rights itself. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
 
 **The cover art test** talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading.
 
@@ -148,6 +172,8 @@ scripts/world/house_exterior.gd  Cladding, roofs, porch, windows, garage, path, 
 scripts/world/town.gd     The road and the town: buildings, signs, pavements, benches, street lamps
 scripts/world/nature.gd   Trees, rocks, bushes and ferns in MultiMesh chunks
 scripts/world/garage_door.gd, mailbox.gd
+scripts/vehicles/car.gd   The sports car: arcade driving, cockpit and chase cameras, lights, radio, fuel, cargo
+scripts/vehicles/fuel_pump.gd, jerrycan.gd
 shaders/terrain.gdshader  Grass, sand and rock blended by height and slope
 shaders/sea.gdshader      The sea
 scripts/materials.gd      Named PBR surfaces from the CC0 textures, and glTF model loading
