@@ -403,6 +403,16 @@ func store(item: Pickable) -> bool:
 	return true
 
 
+## Takes something off the seat without picking it up (the house tidying
+## itself): back under `parent`, kept clear of the car until it's away.
+func unload(item: Pickable, parent: Node) -> void:
+	if not cargo.has(item):
+		return
+	cargo.erase(item)
+	item.reparent(parent)
+	_leaving.append(item)
+
+
 ## Something picked back up out of the car goes back to the world. It stays
 ## unable to collide with the car until it's well clear: it starts inside the
 ## car's collision box, and the push apart would throw the car in the air.

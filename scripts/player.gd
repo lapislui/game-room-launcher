@@ -20,6 +20,7 @@ signal toast_requested(text: String)
 signal hotbar_changed
 signal sleep_requested
 signal map_requested
+signal tidy_requested
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
@@ -207,6 +208,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		sleep_requested.emit()
 	elif event.is_action_pressed("map"):
 		map_requested.emit()
+	elif event.is_action_pressed("tidy_up"):
+		tidy_requested.emit()
 	elif event.is_action_pressed("inventory"):
 		_open_inventory()
 	elif event.is_action_pressed("drop_item"):

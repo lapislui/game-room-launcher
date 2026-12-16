@@ -13,15 +13,15 @@ const GENERIC := "generic"
 const PAD := {
 	XBOX: {"E": "X", "Hold E": "Hold X", "LMB": "RT", "RMB": "LT", "Tab": "Y", "Z": "Y", "R": "D-pad right",
 		"Q": "D-pad down", "G": "D-pad left", "F": "D-pad up", "M": "View", "Esc": "Menu", "C": "B", "Space": "A",
-		"X": "-", "1-9": "LB/RB"},
+		"X": "-", "1-9": "LB/RB", "H": "R3"},
 	PLAYSTATION: {"E": "Square", "Hold E": "Hold Square", "LMB": "R2", "RMB": "L2", "Tab": "Triangle", "Z": "Triangle",
 		"R": "D-pad right", "Q": "D-pad down", "G": "D-pad left", "F": "D-pad up", "M": "Share", "Esc": "Options",
-		"C": "Circle", "Space": "Cross", "X": "-", "1-9": "L1/R1"},
+		"C": "Circle", "Space": "Cross", "X": "-", "1-9": "L1/R1", "H": "R3"},
 }
 
 const WALK_HINTS := {
-	XBOX: "L stick move   R stick look   L3 sprint   A jump / glide   B crouch   X use / pocket   hold X carry   LB RB select   Y backpack   RT use / throw   LT use held   D-pad: up light, down drop, left pocket, right rotate   View map   Menu",
-	PLAYSTATION: "L stick move   R stick look   L3 sprint   Cross jump / glide   Circle crouch   Square use / pocket   hold Square carry   L1 R1 select   Triangle backpack   R2 use / throw   L2 use held   D-pad: up light, down drop, left pocket, right rotate   Share map   Options menu",
+	XBOX: "L stick move   R stick look   L3 sprint   A jump / glide   B crouch   X use / pocket   hold X carry   LB RB select   Y backpack   RT use / throw   LT use held   D-pad: up light, down drop, left pocket, right rotate   R3 tidy up   View map   Menu",
+	PLAYSTATION: "L stick move   R stick look   L3 sprint   Cross jump / glide   Circle crouch   Square use / pocket   hold Square carry   L1 R1 select   Triangle backpack   R2 use / throw   L2 use held   D-pad: up light, down drop, left pocket, right rotate   R3 tidy up   Share map   Options menu",
 }
 const DRIVE_HINTS := {
 	XBOX: "RT drive   LT brake / reverse   L stick steer   A handbrake   Y camera   LB lights   RB radio   X get out   View map   Menu",

@@ -67,6 +67,7 @@ func _run() -> void:
 	await _check_car()
 	await _check_inventory()
 	await _check_moves_sleep_and_map()
+	await _check_dream_tidy()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -1628,6 +1629,53 @@ func _check_moves_sleep_and_map() -> void:
 	if hud.is_full_map_open() or _player.input_locked:
 		_fail("M again should close it")
 	main.day_night.set_hour(17.0)
+
+
+## H: everything out of place floats home (the book off the car seat and the
+## duck in your hands too); pocketed things stay in the pocket.
+func _check_dream_tidy() -> void:
+	var main: Node = _main
+	_player.stand_up()
+	_player.input_locked = false
+	var mug: Pickable = main.get_node("Bedroom/Mug")
+	var pad: Pickable = main.find_child("Gamepad", true, false)
+	var duck: Pickable = main.find_child("RubberDuck", true, false)
+	var book: Pickable = main.get_node("Bedroom/Book")
+	var can: Pickable = main.find_child("Jerrycan", true, false)
+	var remote: Pickable = main.find_child("TVRemote", true, false)
+	for item: Pickable in [mug, pad, can]:
+		item.freeze = false
+		item.global_position = Vector3(randf_range(-3.0, 3.0), 0.4, randf_range(-3.0, 3.0))
+	main.car.store(book)
+	_player.global_position = Vector3(0, 0.05, 3.0)
+	if remote:
+		_player.inventory.clear()
+		_player.pocket(remote)
+	_player.pick_up(duck)
+	await _frames(20)
+	var count: int = await main.dream_tidy.run()
+	for item: Pickable in [mug, pad, duck, book, can]:
+		if not item.is_home():
+			_fail("%s should have floated home (%.2f m away)" % [item.name, item.global_position.distance_to(item.home_transform.origin)])
+		if item.collision_layer == 0:
+			_fail("%s should be solid again once it's home" % item.name)
+	if count < 5:
+		_fail("At least 5 things should have flown home (%d)" % count)
+	if main.car.cargo.has(book) or book.get_parent() == main.car:
+		_fail("The book should be off the car seat")
+	if _player.held != null:
+		_fail("You should let go of the duck so it can fly home")
+	if remote and not Inventory.is_stashed(remote):
+		_fail("The pocketed remote should stay in your pocket")
+	if not String(main._toast_label.text).contains("dream") or main.find_child("DreamHaze", true, false).visible:
+		_fail("Afterwards the haze should lift with a 'like a dream' message")
+	await main.dream_tidy.run()
+	if not String(main._toast_label.text).contains("already"):
+		_fail("With nothing out of place it should say so")
+	if remote:
+		_player.inventory.clear()
+		Inventory.unstash(remote, remote.home_transform.origin)
+		remote.return_home(0.0)
 
 
 ## Save and load: change the house, save, build a fresh launcher from the save

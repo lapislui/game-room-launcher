@@ -43,6 +43,7 @@ var map_hud: MapHUD
 var _fade: ColorRect  # black, for falling asleep
 var _underwater: ColorRect
 var sleeping := false
+var dream_tidy: DreamTidy
 const WAKE_HOUR := 7.0
 const SLEEP_FROM := 18.0
 ## 0 = inside the house, 1 = outside (eased as you walk through a door).
@@ -94,7 +95,7 @@ var _power_timer := 0.0
 ## Frame cap while you're in the room, per graphics mode (0 = the monitor's refresh rate).
 const MODE_FPS := {"battery": 30, "balanced": 60, "high": 0}
 const BACKGROUND_FPS := 10
-const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   F flashlight   Esc menu"
+const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   C crouch   M map   H tidy up   F flashlight   Esc menu"
 const DRIVE_HINT := "W drive   S brake / reverse   A D steer   Space handbrake   C camera   L lights   R radio   E get out   Esc menu"  # tabbed out, room still visible on another screen
 const HIDDEN_FPS := 2  # minimised, or a game is running: nothing is drawn
 
@@ -182,6 +183,7 @@ func _setup_input_map() -> void:
 		"crouch_toggle": [KEY_C],
 		"map": [KEY_M],
 		"sleep": [KEY_Z],
+		"tidy_up": [KEY_H],
 		"hotbar_prev": [],
 		"hotbar_next": [],
 		"look_left": [],
@@ -235,6 +237,7 @@ func _add_pad_bindings() -> void:
 		"rotate_item": [JOY_BUTTON_DPAD_RIGHT],
 		"menu": [JOY_BUTTON_START],
 		"map": [JOY_BUTTON_BACK],
+		"tidy_up": [JOY_BUTTON_RIGHT_STICK],
 	}
 	var axes := {
 		"move_left": [JOY_AXIS_LEFT_X, -1.0], "move_right": [JOY_AXIS_LEFT_X, 1.0],
@@ -489,6 +492,7 @@ func _spawn_player() -> void:
 	player.toast_requested.connect(show_toast)
 	player.sleep_requested.connect(sleep_till_morning)
 	player.map_requested.connect(toggle_map)
+	player.tidy_requested.connect(tidy_up)
 
 
 # ---------------------------------------------------------------- game shelves
@@ -688,6 +692,18 @@ func _build_hud() -> void:
 	hud.add_child(inventory_ui)
 	inventory_ui.setup(player)
 	player.inventory_requested.connect(inventory_ui.open)
+
+	var dream_overlay := ColorRect.new()
+	dream_overlay.name = "DreamHaze"
+	dream_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dream_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dream_material := ShaderMaterial.new()
+	dream_material.shader = preload("res://shaders/dream.gdshader")
+	dream_overlay.material = dream_material
+	dream_overlay.visible = false
+	hud.add_child(dream_overlay)
+	dream_tidy = DreamTidy.new(self, dream_overlay)
+	add_child(dream_tidy)
 
 	_fade = ColorRect.new()
 	_fade.name = "Fade"
@@ -1003,6 +1019,12 @@ func toggle_map() -> void:
 	var open := not map_hud.is_full_map_open()
 	map_hud.set_full_map(open)
 	player.input_locked = open
+
+
+## H: every loose thing floats back to where it started, like a dream.
+func tidy_up() -> void:
+	if dream_tidy and not sleeping and not is_menu_open():
+		await dream_tidy.run()
 
 
 # ---------------------------------------------------------------- sleeping
