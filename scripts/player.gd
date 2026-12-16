@@ -15,6 +15,9 @@ signal prompt_changed(text: String)
 signal interacted(target: Node)
 signal remove_requested(target: Node)
 signal menu_requested
+signal inventory_requested(container: Inventory, title: String)
+signal toast_requested(text: String)
+signal hotbar_changed
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
@@ -34,6 +37,10 @@ const CARRY_MAX_SPEED := 12.0
 const CARRY_BREAK_DISTANCE := 2.5  # snagged on something this far away: let go
 const THROW_SPEED := 9.0
 const STEP_DISTANCE := 0.6  # metres walked per footstep sound
+const HOTBAR := 9
+const BACKPACK := 18
+const PLACE_REACH := 5.5
+const HAND_POSITION := Vector3(0.3, -0.28, -0.62)
 
 ## Set by main.gd while a dialog is open: no looking, moving or interacting.
 var input_locked := false
@@ -46,6 +53,23 @@ var _saved_layer := 1
 var _saved_mask := 1
 var _solid_again_in := 0
 var flashlight_on := false
+## Slots 0-8 are the hotbar, 9-26 the backpack.
+var inventory := Inventory.new(HOTBAR + BACKPACK)
+var selected := 0
+## Where placed things and dropped goods go (set by main).
+var placed_root: Node3D
+var drops_root: Node3D
+## Render layer for a point (indoors or out), so placed things are lit right.
+var layer_for: Callable
+var _held_slot := -1  # the hotbar slot the object in your hands came out of
+var _hand_model: Node3D
+var _hand_id := ""
+var _lantern: OmniLight3D
+var _ghost: Node3D
+var _ghost_id := ""
+var _ghost_ok := false
+var _ghost_at := Vector3.ZERO
+var _ghost_yaw := 0.0
 var sensitivity_scale := 1.0  # from the settings menu
 var invert_y := false
 
@@ -103,6 +127,7 @@ func _ready() -> void:
 	flashlight.visible = false
 	camera.add_child(flashlight)
 
+	inventory.changed.connect(_on_inventory_changed)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -144,10 +169,28 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not captured:
 		return
 
-	if event.is_action_pressed("flashlight"):
+	var wheel := event as InputEventMouseButton
+	if wheel and wheel.pressed and (wheel.button_index == MOUSE_BUTTON_WHEEL_UP or wheel.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		select(posmod(selected + (-1 if wheel.button_index == MOUSE_BUTTON_WHEEL_UP else 1), HOTBAR))
+		return
+	for i in HOTBAR:
+		if event.is_action_pressed("hotbar_%d" % (i + 1)):
+			select(i)
+			return
+	if event.is_action_pressed("inventory"):
+		_open_inventory()
+	elif event.is_action_pressed("drop_item"):
+		drop_selected()
+	elif event.is_action_pressed("pocket"):
+		pocket_held()
+	elif event.is_action_pressed("rotate_item") and _ghost:
+		_ghost_yaw += PI / 4.0
+	elif event.is_action_pressed("flashlight"):
 		toggle_flashlight()
 	elif event.is_action_pressed("throw") and held:
 		throw_held()
+	elif event.is_action_pressed("throw"):
+		use_equipped()
 	elif event.is_action_pressed("use_held") and held and held.has_method("use_held"):
 		held.use_held(self)
 	elif event.is_action_pressed("interact"):
@@ -180,7 +223,7 @@ func _on_interact_pressed() -> void:
 			drop_held()
 		_e_consumed = true
 	elif _e_target is Pickable and _e_target.can_pick_up() and not _has_tap_action(_e_target):
-		pick_up(_e_target)  # crates, mugs...: a tap is enough
+		pocket(_e_target)  # mugs, books, dropped goods...: a tap pockets them
 		_e_consumed = true
 
 
@@ -196,7 +239,7 @@ func _tap(target: Node) -> void:
 		target.use(self)
 	elif "kind" in target and target.get("kind") != "game":
 		interacted.emit(target)
-	# Game cases: a tap does nothing. Hold E to carry one to the console.
+	# Game cases: a tap does nothing. Hold E to carry one (G pockets it then).
 
 
 # Things a tap doesn't pick up: things with a use, and game cases (hold E for those).
@@ -237,7 +280,8 @@ func release_held() -> void:
 	_release_held()
 
 
-func _release_held() -> void:
+## repocket: it's going back into its slot (switching slots), not leaving it.
+func _release_held(repocket := false) -> void:
 	if held == null:
 		return
 	var body := held
@@ -245,6 +289,11 @@ func _release_held() -> void:
 	if is_instance_valid(body):
 		body.on_released(self)
 		_ray.remove_exception(body)
+	if _held_slot >= 0 and not repocket:
+		var s: Variant = inventory.get_slot(_held_slot)
+		if s != null and s.get("node") == body:
+			inventory.set_slot(_held_slot, null)  # dropped, thrown, put somewhere: no longer in the pocket
+	_held_slot = -1
 
 
 func _carry(_delta: float) -> void:
@@ -353,8 +402,13 @@ func _physics_process(delta: float) -> void:
 				and _e_target.can_pick_up() and _e_target == focused:
 			pick_up(_e_target)
 			_e_consumed = true
+		elif _e_down_time >= HOLD_TO_PICK_UP and _e_target is Placeable and is_instance_valid(_e_target) \
+				and _e_target == focused:
+			pick_up_placed(_e_target)
+			_e_consumed = true
 
 	_update_focus()
+	_update_ghost()
 	_update_prompt()
 
 
@@ -417,6 +471,15 @@ func current_prompt() -> String:
 		return driving.get_driving_hint()
 	if seated_on:
 		return "[E]  Stand up"
+	if held == null and not _hand_id.is_empty():
+		var tool_name := ItemDB.display_name(_hand_id).to_lower()
+		if _ghost:
+			return ("[LMB]  Place %s      [R]  Rotate" % tool_name) if _ghost_ok else "No room to put the %s here" % tool_name
+		if focused and focused.has_method("accepts_tool") and focused.accepts_tool(_hand_id):
+			return "%s      [LMB]  Use %s" % [focused.get_prompt(), tool_name]
+		if focused:
+			return focused.get_prompt()
+		return ""
 	if held:
 		if focused and focused.is_in_group("car") and focused.can_store():
 			var hint := held.get_held_prompt()
@@ -458,3 +521,353 @@ func _push_rigid_bodies() -> void:
 		push.y = 0.0  # never launch a crate upward by standing on it
 		if push.length_squared() > 0.0:
 			body.apply_central_impulse(push.normalized() * PUSH_STRENGTH)
+
+
+# ---------------------------------------------------------------- inventory
+
+func selected_slot() -> Variant:
+	return inventory.get_slot(selected)
+
+
+## The selected slot's item id ("" if empty, "object" for a pocketed object).
+func selected_id() -> String:
+	var s: Variant = selected_slot()
+	return "" if s == null else str(s["id"])
+
+
+## The selected slot's data (the watering can's water...). Changes stick.
+func selected_data() -> Dictionary:
+	var s: Variant = selected_slot()
+	if s == null:
+		return {}
+	if not s.has("data"):
+		s["data"] = {}
+	return s["data"]
+
+
+func consume_selected(n := 1) -> void:
+	inventory.take(selected, n)
+
+
+## Goods into the backpack; whatever doesn't fit lands at your feet.
+## Returns how many didn't fit.
+func give(id: String, n := 1, data := {}) -> int:
+	var left := inventory.add(id, n, data, selected)
+	if left > 0:
+		_drop_goods(id, left, data)
+		toast("Backpack full: dropped %d %s." % [left, ItemDB.display_name(id).to_lower()])
+	return left
+
+
+func toast(text: String) -> void:
+	toast_requested.emit(text)
+
+
+func open_container(container: Inventory, title: String) -> void:
+	inventory_requested.emit(container, title)
+
+
+## Tap E on a small thing: into the backpack. Full: carried in your hands.
+func pocket(body: Pickable) -> void:
+	if body == null or not body.can_pick_up():
+		return
+	if body is ItemPickup:
+		var pickup := body as ItemPickup
+		var left := inventory.add(pickup.item_id, pickup.count, pickup.data, selected)
+		if left == pickup.count:
+			toast("Backpack full.")
+			return
+		Sfx.play_at(body, "pickup", -6.0)
+		if left == 0:
+			pickup.queue_free()
+		else:
+			pickup.count = left
+		return
+	if held:
+		return
+	if inventory.add_object(body, selected):
+		Sfx.play_at(self, "pickup", -6.0)
+		if body.has_method("set_focused"):
+			body.set_focused(false)
+		_refresh_hand()
+	else:
+		toast("Backpack full: carrying it instead.")
+		pick_up(body)
+
+
+## G: what you're carrying goes into the backpack.
+func pocket_held() -> void:
+	if held == null:
+		return
+	var body := held
+	if _held_slot >= 0:
+		_release_held(true)
+		Inventory.stash(body)
+		hotbar_changed.emit()
+		return
+	if body is ItemPickup:
+		_release_held()
+		pocket(body)
+		return
+	_release_held()
+	if not inventory.add_object(body, selected):
+		toast("Backpack full.")
+		pick_up(body)
+
+
+func select(index: int) -> void:
+	index = clampi(index, 0, HOTBAR - 1)
+	var same := index == selected
+	# Whatever came out of the old slot goes back in.
+	if held and _held_slot >= 0:
+		var body := held
+		_release_held(true)
+		Inventory.stash(body)
+		if same:  # pressing the slot's key again puts the object away
+			hotbar_changed.emit()
+			return
+	selected = index
+	_take_out_object()
+	_refresh_hand()
+	hotbar_changed.emit()
+
+
+## Selecting a slot with a real object in it brings it out into your hands.
+func _take_out_object() -> void:
+	var s: Variant = selected_slot()
+	if held or s == null or s["id"] != "object":
+		return
+	var body: Pickable = s["node"]
+	Inventory.unstash(body, hold_point())
+	if layer_for.is_valid():
+		Placeable.apply_layer(body, layer_for.call(global_position))
+	pick_up(body)
+	_held_slot = selected
+
+
+## LMB with nothing carried: use the selected item.
+func use_equipped() -> void:
+	var id := selected_id()
+	if id.is_empty() or id == "object":
+		return
+	match ItemDB.kind(id):
+		"place":
+			if _ghost and _ghost_ok:
+				_place_selected()
+		"tool":
+			if focused and focused.has_method("use_tool") and focused.use_tool(id, self):
+				hotbar_changed.emit()
+		"stack":
+			consume_selected(1)
+			Sfx.play_at(self, "pickup", -10.0, 0.7)
+			toast("Tasty.")
+
+
+## Q drops one of the selected goods (Shift+Q the whole stack), or what you carry.
+func drop_selected() -> void:
+	if held:
+		drop_held()
+		return
+	var s: Variant = selected_slot()
+	if s == null:
+		return
+	var n := int(s["count"]) if Input.is_action_pressed("sprint") else 1
+	var data: Dictionary = s.get("data", {})
+	var id := str(s["id"])
+	inventory.take(selected, n)
+	_drop_goods(id, n, data)
+
+
+func _drop_goods(id: String, n: int, data: Dictionary) -> void:
+	var root: Node = drops_root if drops_root else get_parent()
+	var pickup := ItemPickup.make(id, n, data)
+	root.add_child(pickup)
+	pickup.global_position = camera.global_transform * Vector3(0, -0.3, -0.8)
+	pickup.linear_velocity = -camera.global_basis.z * 2.0 + velocity * 0.5
+	if layer_for.is_valid():
+		Placeable.apply_layer(pickup, layer_for.call(global_position))
+
+
+## Hold E on something you put down: back into the backpack.
+func pick_up_placed(placed: Placeable) -> void:
+	var blocker := placed.pick_up_blocker()
+	if not blocker.is_empty():
+		toast(blocker)
+		return
+	if not inventory.has_room_for(placed.item_id):
+		toast("Backpack full.")
+		return
+	inventory.add(placed.item_id, 1, {}, selected)
+	Sfx.play_at(placed, "pickup", -4.0)
+	placed.queue_free()
+	clear_focus()
+
+
+func _open_inventory() -> void:
+	if focused and focused.get("contents") is Inventory:
+		open_container(focused.contents, focused.get("title"))
+	elif focused and focused.is_in_group("car"):
+		open_container(focused.boot, "Car boot")
+	else:
+		open_container(null, "")
+
+
+func _on_inventory_changed() -> void:
+	# A slot's object left it some other way (put in the console...).
+	if _held_slot >= 0:
+		var s: Variant = inventory.get_slot(_held_slot)
+		if s == null or s.get("node") != held:
+			_held_slot = -1
+	_refresh_hand()
+	hotbar_changed.emit()
+
+
+# ---------------------------------------------------------------- in your hand
+
+## The selected tool or goods, shown low on the right. Objects come out for real.
+func _refresh_hand() -> void:
+	var id := selected_id()
+	if held or seated_on or driving or id == "object":
+		id = ""
+	if id == _hand_id:
+		return
+	_hand_id = id
+	if _hand_model:
+		_hand_model.queue_free()
+		_hand_model = null
+	if _lantern:
+		_lantern.queue_free()
+		_lantern = null
+	if id.is_empty():
+		return
+	_hand_model = ItemDB.model(id)
+	_hand_model.position = HAND_POSITION
+	_hand_model.rotation = Vector3(0.15, -0.5, 0)
+	_hand_model.scale = Vector3.ONE * (0.9 if ItemDB.kind(id) == "place" else 0.5)
+	Placeable.apply_layer(_hand_model, 1 | 2 | DayNight.OUTSIDE)
+	for mesh: GeometryInstance3D in _hand_model.find_children("*", "GeometryInstance3D", true, false):
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	camera.add_child(_hand_model)
+	if id == "lantern":
+		_lantern = OmniLight3D.new()
+		_lantern.name = "Lantern"
+		_lantern.position = HAND_POSITION + Vector3(0, 0.12, 0.1)
+		_lantern.light_color = Color(1.0, 0.82, 0.5)
+		_lantern.light_energy = 1.6
+		_lantern.omni_range = 9.0
+		camera.add_child(_lantern)
+
+
+func is_lantern_lit() -> bool:
+	return _lantern != null
+
+
+# ---------------------------------------------------------------- placing
+
+func _update_ghost() -> void:
+	_refresh_hand()
+	var id := selected_id()
+	var placing := held == null and seated_on == null and driving == null and ItemDB.kind(id) == "place" and id != "object"
+	if not placing:
+		if _ghost:
+			_ghost.queue_free()
+			_ghost = null
+			_ghost_id = ""
+		return
+	if id != _ghost_id:
+		if _ghost:
+			_ghost.queue_free()
+		_ghost = _make_ghost(id)
+		_ghost_id = id
+		get_parent().add_child(_ghost)
+	var space := get_world_3d().direct_space_state
+	var from := camera.global_position
+	var query := PhysicsRayQueryParameters3D.create(from, from - camera.global_basis.z * PLACE_REACH)
+	query.exclude = [get_rid()]
+	var hit := space.intersect_ray(query)
+	if hit.is_empty() or (hit["normal"] as Vector3).y < 0.7:
+		_ghost.visible = false
+		_ghost_ok = false
+		return
+	_ghost.visible = true
+	_ghost_at = hit["position"]
+	var yaw := rotation.y + PI + _ghost_yaw
+	_ghost.global_position = _ghost_at
+	_ghost.rotation = Vector3(0, yaw, 0)
+	_ghost_ok = _room_for(id, _ghost_at, yaw)
+	var mat: StandardMaterial3D = _ghost.get_meta("material")
+	mat.albedo_color = Color(0.4, 1.0, 0.55, 0.4) if _ghost_ok else Color(1.0, 0.35, 0.3, 0.4)
+
+
+func _make_ghost(id: String) -> Node3D:
+	var ghost := Node3D.new()
+	ghost.name = "PlacementGhost"
+	var look := Placeable.create(id)
+	for child in look.get_children():
+		look.remove_child(child)
+		if child is CollisionShape3D:
+			child.free()
+		else:
+			ghost.add_child(child)
+	look.free()
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.4, 1.0, 0.55, 0.4)
+	ghost.set_meta("material", mat)
+	for mesh: GeometryInstance3D in ghost.find_children("*", "GeometryInstance3D", true, false):
+		mesh.material_override = mat
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for light: Light3D in ghost.find_children("*", "Light3D", true, false):
+		light.visible = false
+	Placeable.apply_layer(ghost, 1 | 2 | DayNight.OUTSIDE)
+	return ghost
+
+
+## Nothing solid where the thing would stand (the floor it stands on aside).
+func _room_for(id: String, at: Vector3, yaw: float) -> bool:
+	var size: Vector3 = Placeable.footprint_of(id)
+	var box := BoxShape3D.new()
+	box.size = size - Vector3(0.04, 0.04, 0.04)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = box
+	query.transform = Transform3D(Basis(Vector3.UP, yaw), at + Vector3(0, size.y / 2.0 + 0.05, 0))
+	query.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
+
+func _place_selected() -> void:
+	var id := selected_id()
+	var placed := Placeable.create(id)
+	if placed == null:
+		return
+	var root: Node = placed_root if placed_root else get_parent()
+	root.add_child(placed)
+	placed.global_position = _ghost_at
+	placed.rotation.y = _ghost.rotation.y
+	if layer_for.is_valid():
+		Placeable.apply_layer(placed, layer_for.call(_ghost_at))
+	consume_selected(1)
+	Sfx.play_at(placed, "thud", -6.0, 0.9)
+
+
+## Before the backpack window opens: an object out of a slot goes back in.
+func release_held_into_pocket() -> void:
+	if held and _held_slot >= 0:
+		var body := held
+		_release_held(true)
+		Inventory.stash(body)
+
+
+## Drops a whole slot (from the backpack window) in front of you.
+func drop_from(inv: Inventory, index: int) -> void:
+	var s: Variant = inv.pop(index)
+	if s == null:
+		return
+	if s["id"] == "object":
+		var body: Pickable = s["node"]
+		Inventory.unstash(body, camera.global_transform * Vector3(0, -0.3, -0.9))
+		if layer_for.is_valid():
+			Placeable.apply_layer(body, layer_for.call(global_position))
+	else:
+		_drop_goods(s["id"], int(s["count"]), s.get("data", {}))

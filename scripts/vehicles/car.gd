@@ -27,10 +27,18 @@ const FUEL_IDLE := 0.02
 const FUEL_THROTTLE := 0.13
 const EXIT_SPEED := 2.5
 const CARGO_SLOTS := 4
+const BOOT_SLOTS := 12
+const CRASH_SPEED := 7.0  # m/s lost in one step: a crash that dents the car
+const REPAIR_AMOUNT := 0.5
 const PAINT := Color(0.42, 0.08, 0.72)
 const GLOW := Color(0.1, 0.9, 1.0)
 
 var fuel := 28.0
+## 1 = like new. Dents from crashes take top speed and power away.
+var condition := 1.0
+## The boot: goods and pocketed things (Tab while looking at the car).
+var boot := Inventory.new(BOOT_SLOTS)
+var _last_velocity := Vector3.ZERO
 var driver: Node = null
 var headlights_on := false
 var radio_on := false
@@ -95,6 +103,8 @@ func _physics_process(delta: float) -> void:
 				throttle = drive * 0.5
 	if fuel <= 0.0:
 		throttle = 0.0
+	_check_crash()
+	throttle *= 0.55 + 0.45 * condition  # a battered engine pulls less
 	throttle_input = throttle
 	var speed_share := clampf(absf(speed) / TOP_SPEED, 0.0, 1.0)
 	engine_force = throttle * MAX_ENGINE_FORCE * (1.0 - speed_share * speed_share)
@@ -160,6 +170,37 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_radio()
 
 
+## A sudden stop at speed (hitting a wall or a tree) dents the car.
+func _check_crash() -> void:
+	var lost := (_last_velocity - linear_velocity).length()
+	_last_velocity = linear_velocity
+	if lost > CRASH_SPEED and driver:
+		damage(clampf((lost - CRASH_SPEED) * 0.025, 0.0, 0.4))
+
+
+func damage(amount: float) -> void:
+	condition = clampf(condition - amount, 0.0, 1.0)
+	Sfx.play_at(self, "thud", 0.0, 0.6)
+
+
+func accepts_tool(tool_id: String) -> bool:
+	return tool_id == "repair_kit" and driver == null
+
+
+## Tools used on the car from outside: the repair kit.
+func use_tool(tool_id: String, player: Node) -> bool:
+	if tool_id != "repair_kit" or driver:
+		return false
+	if condition >= 0.999:
+		player.toast("The car doesn't need fixing.")
+		return true
+	condition = minf(1.0, condition + REPAIR_AMOUNT)
+	player.consume_selected(1)
+	Sfx.play_at(self, "drawer", -2.0, 0.7)
+	player.toast("Fixed the car up: %d%% condition." % roundi(condition * 100.0))
+	return true
+
+
 func speed_kmh() -> float:
 	return linear_velocity.length() * 3.6
 
@@ -170,6 +211,8 @@ func dashboard_text() -> String:
 		parts[1] = "OUT OF FUEL"
 	elif fuel_share() < 0.15:
 		parts[1] += " LOW"
+	if condition < 0.6:
+		parts.append("DAMAGED %d%%" % roundi(condition * 100.0))
 	if radio_on:
 		parts.append("RADIO")
 	return "   ".join(parts)
@@ -232,7 +275,8 @@ func reset_upright() -> void:
 func get_prompt() -> String:
 	if driver:
 		return ""
-	return "[E]  Get in the car      Fuel %d%%" % roundi(fuel_share() * 100.0)
+	var state := "Fuel %d%%   Condition %d%%" % [roundi(fuel_share() * 100.0), roundi(condition * 100.0)]
+	return "[E]  Get in the car      [Tab]  Boot      %s" % state
 
 
 func use(player: Node) -> void:

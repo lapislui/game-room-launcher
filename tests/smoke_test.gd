@@ -65,6 +65,7 @@ func _run() -> void:
 	_check_graphics_and_power()
 	await _check_world()
 	await _check_car()
+	await _check_inventory()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -354,11 +355,10 @@ func _check_throw() -> void:
 	await _frames(10)
 	if _player.focused != mug:
 		_fail("Looking at the mug did not focus it (focused=%s)" % str(_player.focused))
-	_player._on_interact_pressed()  # a tap picks up small things
-	_player._on_interact_released()
+	_player.pick_up(mug)  # hold E carries it (a tap pockets it: see _check_inventory)
 	await _frames(30)
 	if _player.held != mug:
-		_fail("Tap E did not pick up the mug")
+		_fail("Hold E did not pick up the mug")
 		return
 	_player.rotation.y += PI  # turn away from the dresser and the wall behind it
 	_player.get_node("Head").rotation.x = 0.15  # look up a little, like you would to throw
@@ -1149,6 +1149,265 @@ func _check_car() -> void:
 	if car.global_basis.y.dot(Vector3.UP) < 0.8:
 		_fail("The car should get back on its wheels after being flipped")
 
+## Inventory: the starter crate, stacking and moving, pocketing a real object,
+## placing a planter and growing tomatoes, solar power, filling the watering
+## can, dropping and picking up goods, a full backpack, the free stalls, the
+## car's boot and repair kit, the lantern, and the hotbar.
+func _check_inventory() -> void:
+	var main: Node = _main
+	var inv: Inventory = _player.inventory
+	inv.clear()
+	_player.select(0)
+	var crate: Node = null
+	for node in main.placed_root.get_children():
+		if node.get("title") == "Starter crate":
+			crate = node
+	if crate == null or crate.contents.count_of("planter") != 2 or crate.contents.count_of("watering_can") != 1:
+		_fail("There should be a starter crate in the garage with planters and a watering can")
+		return
+	if not String(crate.info()).contains("Open"):
+		_fail("The crate's prompt should offer to open it, says '%s'" % crate.info())
+	_player.open_container(crate.contents, crate.title)
+	var ui: InventoryUI = main.inventory_ui
+	if not ui.is_open() or not _player.input_locked:
+		_fail("Opening the crate should show the backpack window and lock the controls")
+	for i in crate.contents.size():
+		InventoryUI.quick_move(crate.contents, i, inv)
+	ui.close()
+	if ui.is_open() or _player.input_locked:
+		_fail("Closing the window should give the controls back")
+	if inv.count_of("planter") != 2 or inv.count_of("seeds_tomato") != 6 or inv.count_of("lantern") != 1:
+		_fail("Shift+click should move everything from the crate into the backpack")
+	if crate.pick_up_blocker() != "":
+		_fail("An empty crate can be picked up")
+
+	var slot := _slot_of(inv, "seeds_tomato")
+	var before: int = inv.count_of("seeds_tomato")
+	if inv.add("seeds_tomato", 30) != 0 or inv.count_of("seeds_tomato") != before + 30:
+		_fail("Seeds should stack (up to 32) and spill into another slot")
+	Inventory.move(inv, slot, inv, 26)
+	if inv.get_slot(26) == null or inv.get_slot(26)["id"] != "seeds_tomato":
+		_fail("Dragging a slot onto an empty one should move it")
+
+	var mug: Pickable = main.get_node("Bedroom/Mug")
+	_player.pocket(mug)
+	var mug_slot := _object_slot(inv, mug)
+	if mug_slot < 0 or mug.visible or mug.collision_layer != 0:
+		_fail("Tap E should put the mug in the backpack (hidden, out of physics)")
+		return
+	Inventory.move(inv, mug_slot, inv, 8)
+	_player.select(8)
+	await _frames(10)
+	if _player.held != mug or not mug.visible:
+		_fail("Selecting the mug's slot should bring it out into your hands")
+	_player.select(0)
+	if _player.held != null or mug.visible or _object_slot(inv, mug) != 8:
+		_fail("Switching away should put the mug back in its slot")
+	_player.select(8)
+	await _frames(5)
+	_player.drop_held()
+	if inv.get_slot(8) != null or not mug.visible:
+		_fail("Dropping the mug should take it out of the backpack")
+	_player.select(0)
+
+	main.day_night.paused = true
+	main.day_night.set_hour(12.0)
+	var spot := Vector3(-6.0, 0.0, 12.0)
+	_player.global_position = spot + Vector3(0, 0.05, 0)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0
+	_player.head.rotation.x = -0.9
+	Inventory.move(inv, _slot_of(inv, "planter"), inv, 0)
+	_player.select(0)
+	await _frames(20)
+	if _player._ghost == null or not _player._ghost_ok:
+		_fail("Holding a planter and looking at the lawn should show a green placing ghost")
+		return
+	if not _player.current_prompt().contains("Place planter box"):
+		_fail("The prompt while placing says '%s'" % _player.current_prompt())
+	var count_before: int = main.placed_root.get_child_count()
+	_player.use_equipped()
+	await _frames(2)
+	var planter: Node = main.placed_root.get_child(main.placed_root.get_child_count() - 1)
+	if main.placed_root.get_child_count() != count_before + 1 or planter.get("item_id") != "planter" or inv.count_of("planter") != 1:
+		_fail("LMB should put the planter down and take one from the stack")
+		return
+	if planter.global_position.distance_to(spot) > 3.0 or absf(planter.global_position.y - main.world.island.height_at(planter.global_position.x, planter.global_position.z)) > 0.15:
+		_fail("The planter should sit on the ground in front of you (at %s)" % planter.global_position)
+	if (planter.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).layers != DayNight.OUTSIDE:
+		_fail("Things put down outside should be on the outside render layer")
+
+	Inventory.move(inv, _slot_of(inv, "seeds_tomato"), inv, 1)
+	_player.select(1)
+	_player.global_position = planter.global_position + Vector3(0, 0.05, 1.3)
+	_player.head.rotation.x = -0.85
+	await _frames(10)
+	if _player.focused != planter:
+		_fail("Looking at the planter should focus it (focused=%s)" % str(_player.focused))
+		return
+	if not _player.current_prompt().contains("LMB]  Use tomato seeds"):
+		_fail("The prompt with seeds at an empty planter says '%s'" % _player.current_prompt())
+	var seeds_before: int = inv.count_of("seeds_tomato")
+	_player.use_equipped()
+	if planter.crop != "tomato" or inv.count_of("seeds_tomato") != seeds_before - 1:
+		_fail("LMB with seeds should sow the planter and use a seed")
+	planter.grow(4.0)
+	if planter.growth > 0.0:
+		_fail("A dry planter shouldn't grow")
+	Inventory.move(inv, _slot_of(inv, "watering_can"), inv, 2)
+	_player.select(2)
+	var water_before := float(_player.selected_data().get("water", 0.0))
+	_player.use_equipped()
+	if planter.water_hours <= 0.0 or float(_player.selected_data().get("water", 0.0)) >= water_before:
+		_fail("Watering should wet the planter and use the can's water")
+	planter.grow(4.0)
+	if planter.growth <= 0.0 or planter.is_ripe():
+		_fail("A watered planter should grow, but not ripen in 4 hours (%.2f)" % planter.growth)
+	planter.water_hours = planter.WATER_HOURS
+	planter.grow(planter.GROW_HOURS)
+	if not planter.is_ripe() or not String(planter.info()).contains("Harvest"):
+		_fail("Kept watered, the tomatoes should ripen (%.2f)" % planter.growth)
+	if planter.pick_up_blocker().is_empty():
+		_fail("A planter with a crop shouldn't be picked up")
+	planter.use(_player)
+	if inv.count_of("tomato") != 3 or planter.crop != "":
+		_fail("Harvesting should give 3 tomatoes and empty the planter")
+	Inventory.move(inv, _slot_of(inv, "tomato"), inv, 3)
+	_player.select(3)
+	_player.use_equipped()
+	if inv.count_of("tomato") != 2:
+		_fail("LMB with a tomato should eat one")
+	_player.pick_up_placed(planter)
+	await _frames(2)
+	if is_instance_valid(planter) or inv.count_of("planter") != 2:
+		_fail("Hold E on a planter should put it back in the backpack")
+
+	var battery := Placeable.create("battery")
+	var panel := Placeable.create("solar_panel")
+	var lamp := Placeable.create("solar_lamp")
+	var power: Array[Node3D] = [battery, panel, lamp]
+	for k in 3:
+		main.placed_root.add_child(power[k])
+		power[k].global_position = Vector3(-14.0 + k * 2.0, main.world.island.height_at(-14.0 + k * 2.0, 4.0), 4.0)
+	main.item_systems.tick(10.0)
+	if battery.charge < 5.0 or panel.output <= 0.5:
+		_fail("A solar panel in the midday sun should charge the battery bank (%.1f)" % battery.charge)
+	if lamp.lit:
+		_fail("The garden lamp should be off by day")
+	main.day_night.set_hour(23.0)
+	var charge_before: float = battery.charge
+	main.item_systems.tick(5.0)
+	if not lamp.lit or battery.charge >= charge_before:
+		_fail("At night the lamp should light from the battery bank")
+	if panel.output > 0.01:
+		_fail("No sun at night: the panel should give nothing")
+	battery.charge = 0.0
+	main.item_systems.tick(1.0)
+	if lamp.lit:
+		_fail("A flat battery bank can't keep the lamp lit")
+	for p in power:
+		p.free()
+
+	_player.select(2)
+	_player.selected_data()["water"] = 0.0
+	var barrel := Placeable.create("rain_barrel")
+	main.placed_root.add_child(barrel)
+	barrel.use_tool("watering_can", _player)
+	if float(_player.selected_data()["water"]) <= 0.0:
+		_fail("The rain barrel should fill the watering can")
+	barrel.free()
+	_player.selected_data()["water"] = 0.0
+	var tap: Node = main.world.find_child("GardenTap", true, false)
+	if tap == null or not tap.use_tool("watering_can", _player) or float(_player.selected_data()["water"]) < WateringCan.CAPACITY:
+		_fail("The garden tap should fill the watering can")
+
+	_player.select(3)
+	_player.drop_selected()
+	await _frames(5)
+	var pickup: ItemPickup = null
+	for node in main.drops_root.get_children():
+		if node is ItemPickup and node.item_id == "tomato":
+			pickup = node
+	if pickup == null or inv.count_of("tomato") != 1:
+		_fail("Q should drop a tomato on the ground")
+	else:
+		_player.pocket(pickup)
+		await _frames(2)
+		if inv.count_of("tomato") != 2 or is_instance_valid(pickup):
+			_fail("Tap E on a dropped tomato should pocket it")
+
+	var spare := Inventory.new(inv.size())
+	for i in inv.size():
+		Inventory.move(inv, i, spare, i)
+	for i in inv.size():
+		inv.set_slot(i, {"id": "lettuce", "count": 64, "data": {}})
+	var drops_before: int = main.drops_root.get_child_count()
+	var left: int = _player.give("tomato", 2)
+	if left != 2 or main.drops_root.get_child_count() != drops_before + 1:
+		_fail("Goods that don't fit should drop at your feet")
+	var duck: Pickable = main.find_child("RubberDuck", true, false)
+	if duck:
+		_player.pocket(duck)
+		if _player.held != duck:
+			_fail("With a full backpack, tap E should carry the thing instead")
+		_player.drop_held()
+	for i in inv.size():
+		inv.set_slot(i, spare.get_slot(i))
+
+	var samples: Array[Node] = main.world.find_children("*", "SupplySample", true, false)
+	if samples.size() < 10:
+		_fail("The town should have supply stalls with free things (found %d)" % samples.size())
+	for sample: Node in samples:
+		if sample.item_id == "solar_panel":
+			sample.use(_player)
+	if inv.count_of("solar_panel") != 3:
+		_fail("Taking a solar panel from the stall should add one (have %d)" % inv.count_of("solar_panel"))
+
+	var car: Car = main.car
+	InventoryUI.quick_move(inv, _slot_of(inv, "lantern"), car.boot)
+	if car.boot.count_of("lantern") != 1 or inv.count_of("lantern") != 0:
+		_fail("Shift+click should move the lantern into the car boot")
+	car.damage(0.7)
+	if car.condition > 0.31:
+		_fail("Damage should lower the car's condition")
+	Inventory.move(inv, _slot_of(inv, "repair_kit"), inv, 4)
+	_player.select(4)
+	if not car.accepts_tool("repair_kit") or not car.use_tool("repair_kit", _player) or car.condition < 0.79 or inv.count_of("repair_kit") != 1:
+		_fail("The repair kit should fix half the car's damage and get used up (%.2f)" % car.condition)
+
+	InventoryUI.quick_move(car.boot, _slot_of(car.boot, "lantern"), inv)
+	Inventory.move(inv, _slot_of(inv, "lantern"), inv, 5)
+	_player.select(5)
+	await _frames(2)
+	if not _player.is_lantern_lit():
+		_fail("Holding the lantern should light it")
+	_player.select(6)
+	await _frames(2)
+	if _player.is_lantern_lit():
+		_fail("Putting the lantern away should put it out")
+
+	var view: Panel = ui._hotbar[5]
+	if (view.get_node("Icon") as TextureRect).texture == null:
+		_fail("The hotbar slot with the lantern should show its icon")
+	main.day_night.set_hour(17.0)
+
+
+func _slot_of(inv: Inventory, id: String) -> int:
+	for i in inv.size():
+		var s: Variant = inv.get_slot(i)
+		if s != null and s["id"] == id:
+			return i
+	return -1
+
+
+func _object_slot(inv: Inventory, node: Node) -> int:
+	for i in inv.size():
+		var s: Variant = inv.get_slot(i)
+		if s != null and s.get("node") == node:
+			return i
+	return -1
+
+
 ## Save and load: change the house, save, build a fresh launcher from the save
 ## and check it all came back; a broken save is ignored; Start over deletes it.
 func _check_save_load() -> void:
@@ -1180,6 +1439,19 @@ func _check_save_load() -> void:
 	var book: Pickable = main.get_node("Bedroom/Book")
 	car.store(book)
 	await _seconds(1.0)
+	# The backpack, something put down, the boot and a dent.
+	_player.inventory.clear()
+	_player.inventory.set_slot(2, {"id": "tomato", "count": 5, "data": {}})
+	var pad: Pickable = main.find_child("Gamepad", true, false)
+	_player.inventory.add_object(pad, 4)
+	var saved_planter := Placeable.create("planter")
+	main.placed_root.add_child(saved_planter)
+	saved_planter.global_position = Vector3(-8.0, main.world.island.height_at(-8.0, 13.0), 13.0)
+	saved_planter.set_state({"crop": "lettuce", "growth": 0.5, "water_hours": 2.0})
+	car.condition = 0.4
+	car.boot.clear()
+	car.boot.add("repair_kit", 2)
+	_player.select(2)
 	car.enter(_player)
 	var car_at := car.global_position
 	var mug_at := mug.global_position
@@ -1222,6 +1494,27 @@ func _check_save_load() -> void:
 		_fail("The book should still be on the car's seat")
 	if _player.driving != loaded_car:
 		_fail("You saved in the car, so you should be back in the driver's seat")
+	var loaded_inv: Inventory = _player.inventory
+	var tomatoes: Variant = loaded_inv.get_slot(2)
+	if tomatoes == null or tomatoes["id"] != "tomato" or tomatoes["count"] != 5 or _player.selected != 2:
+		_fail("The backpack should come back as it was (slot 3: %s)" % str(tomatoes))
+	var pad_slot: Variant = loaded_inv.get_slot(4)
+	if pad_slot == null or pad_slot.get("node") != loaded.find_child("Gamepad", true, false) or pad_slot["node"].visible:
+		_fail("The pocketed gamepad should still be in the backpack, out of sight")
+	var found_planter: Node = null
+	for node in loaded.placed_root.get_children():
+		if node.get("item_id") == "planter":
+			found_planter = node
+	if found_planter == null or found_planter.crop != "lettuce" or absf(found_planter.growth - 0.5) > 0.01 \
+			or found_planter.global_position.distance_to(Vector3(-8.0, 0.0, 13.0)) > 1.0:
+		_fail("The planter should still be on the lawn with its lettuce half grown")
+	var crate_still := false
+	for node in loaded.placed_root.get_children():
+		crate_still = crate_still or node.get("title") == "Starter crate"
+	if not crate_still:
+		_fail("The (emptied) starter crate should still be in the garage")
+	if absf(loaded_car.condition - 0.4) > 0.01 or loaded_car.boot.count_of("repair_kit") != 2:
+		_fail("The car's condition and boot should come back")
 	loaded_car.try_exit()
 
 	# A broken save is ignored, with a message.

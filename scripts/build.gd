@@ -102,3 +102,16 @@ static func cylinder_shape(radius: float, height: float, pos := Vector3.ZERO) ->
 static func yaw_towards(from: Vector3, target: Vector3) -> float:
 	var dir := target - from
 	return atan2(dir.x, dir.z)
+
+
+static func sphere_mesh(radius: float, mat: Material, pos := Vector3.ZERO) -> MeshInstance3D:
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.radial_segments = 16
+	mesh.rings = 8
+	mesh.material = mat
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.position = pos
+	return instance

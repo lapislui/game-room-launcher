@@ -3,7 +3,9 @@ extends RefCounted
 ## Remembers the house and the island between runs: where you are (or that
 ## you're in the car), the time of day, which doors, drawers and lights are
 ## open or on, the TV and radio, where every loose object is, and the car:
-## where it's parked, its fuel, lights, radio and what's on its seat.
+## where it's parked, its fuel, lights, radio and what's on its seat. Also
+## your backpack, everything you've put down (panels, planters, crates and
+## what's in them), goods lying around, and the car's boot and condition.
 ## Game cases aren't saved: they live on their shelves, built from the library.
 ##
 ## Saved as JSON at user://save.json, written to a temporary file first and
@@ -115,7 +117,23 @@ func collect(main: Node) -> Dictionary:
 			"radio": car.radio_on,
 			"chase_camera": car.chase_camera,
 			"cargo": cargo,
+			"condition": car.condition,
+			"boot": car.boot.to_data(),
 		}
+	data["inventory"] = player.inventory.to_data()
+	data["selected"] = player.selected
+	var placed := []
+	if main.placed_root:
+		for node in main.placed_root.get_children():
+			if node is Placeable and not node.is_queued_for_deletion():
+				placed.append({"id": node.item_id, "transform": _xform(node.global_transform), "state": node.get_state()})
+	data["placed"] = placed
+	var drops := []
+	if main.drops_root:
+		for node in main.drops_root.get_children():
+			if node is ItemPickup and not node.is_queued_for_deletion() and not node.held:
+				drops.append({"id": node.item_id, "count": node.count, "data": node.data, "transform": _xform(node.global_transform)})
+	data["drops"] = drops
 	return data
 
 
@@ -181,6 +199,47 @@ func apply(main: Node, data: Dictionary) -> void:
 		for id in car_data.get("cargo", []):
 			if by_id.has(id):
 				car.store(by_id[id])
+		car.condition = clampf(float(car_data.get("condition", 1.0)), 0.0, 1.0)
+
+	# Pocketed things are found by their save id; game cases by their exe.
+	var find_object := func(ref: String) -> Pickable:
+		if ref.begins_with("case:"):
+			return main._case_for_exe(ref.substr(5)) as Pickable
+		return by_id.get(ref)
+	Placeable.object_finder = find_object
+	if car and car_data.has("boot"):
+		car.boot.from_data(car_data["boot"], find_object)
+	if data.has("placed") and main.placed_root:
+		main.player.clear_focus()
+		for node in main.placed_root.get_children():
+			node.free()
+		for entry: Variant in data["placed"]:
+			if not entry is Dictionary:
+				continue
+			var placed := Placeable.create(str(entry.get("id", "")))
+			if placed == null:
+				continue
+			main.placed_root.add_child(placed)
+			placed.global_transform = _to_xform(entry.get("transform", []), Transform3D.IDENTITY)
+			var state: Variant = entry.get("state", {})
+			placed.set_state(state if state is Dictionary else {})
+			Placeable.apply_layer(placed, main.layer_for(placed.global_position))
+	if data.has("drops") and main.drops_root:
+		for node in main.drops_root.get_children():
+			node.free()
+		for entry: Variant in data["drops"]:
+			if not entry is Dictionary or not ItemDB.has(str(entry.get("id", ""))):
+				continue
+			var extra: Variant = entry.get("data", {})
+			var pickup := ItemPickup.make(str(entry["id"]), maxi(1, int(entry.get("count", 1))), extra if extra is Dictionary else {})
+			main.drops_root.add_child(pickup)
+			pickup.global_transform = _to_xform(entry.get("transform", []), Transform3D.IDENTITY)
+			Placeable.apply_layer(pickup, main.layer_for(pickup.global_position))
+	if data.has("inventory"):
+		var inv: Variant = data["inventory"]
+		main.player.inventory.from_data(inv if inv is Array else [], find_object)
+		main.player.select(clampi(int(data.get("selected", 0)), 0, 8))
+	Placeable.object_finder = Callable()
 
 	var p: Dictionary = data.get("player", {})
 	var player: Node3D = main.player

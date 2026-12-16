@@ -35,6 +35,10 @@ var world: World
 var day_night: DayNight
 var nature: Nature
 var car: Car
+var placed_root: Node3D  # things put down from the inventory
+var drops_root: Node3D  # goods dropped on the ground
+var item_systems: ItemSystems
+var inventory_ui: InventoryUI
 ## 0 = inside the house, 1 = outside (eased as you walk through a door).
 var _outdoors := 0.0
 var _indoor_ambient := 0.2
@@ -83,7 +87,7 @@ var _power_timer := 0.0
 ## Frame cap while you're in the room, per graphics mode (0 = the monitor's refresh rate).
 const MODE_FPS := {"battery": 30, "balanced": 60, "high": 0}
 const BACKGROUND_FPS := 10
-const WALK_HINT := "WASD move   Shift sprint   Space jump   E use / hold E pick up   LMB throw   RMB use held item   F flashlight   X remove   Esc menu"
+const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   F flashlight   Esc menu"
 const DRIVE_HINT := "W drive   S brake / reverse   A D steer   Space handbrake   C camera   L lights   R radio   E get out   Esc menu"  # tabbed out, room still visible on another screen
 const HIDDEN_FPS := 2  # minimised, or a game is running: nothing is drawn
 
@@ -163,7 +167,13 @@ func _setup_input_map() -> void:
 		"car_camera": [KEY_C],
 		"car_headlights": [KEY_L],
 		"car_radio": [KEY_R],
+		"inventory": [KEY_TAB, KEY_I],
+		"drop_item": [KEY_Q],
+		"pocket": [KEY_G],
+		"rotate_item": [KEY_R],
 	}
+	for i in 9:
+		keys["hotbar_%d" % (i + 1)] = [KEY_1 + i]
 	for action: String in keys:
 		if InputMap.has_action(action):
 			continue
@@ -273,6 +283,53 @@ func _build_world(bedroom_center: Vector3) -> void:
 	day_night.sun.set_meta("battery_shadow", true)  # outside needs its shadows, kept cheap on battery
 	world.set_night(day_night.is_night)
 	day_night.night_changed.connect(world.set_night)
+	_build_items(house)
+
+
+## Where placed and dropped things live, what runs them, and the free supply
+## stalls in town, the garden tap and the starter crate in the garage.
+func _build_items(_house: HouseExterior) -> void:
+	placed_root = Node3D.new()
+	placed_root.name = "Placed"
+	add_child(placed_root)
+	drops_root = Node3D.new()
+	drops_root.name = "Dropped"
+	add_child(drops_root)
+	item_systems = ItemSystems.new()
+	item_systems.name = "ItemSystems"
+	item_systems.root = placed_root
+	item_systems.day_night = day_night
+	item_systems.is_indoors = is_indoors
+	add_child(item_systems)
+	var stalls := SupplyStall.build_all()
+	world.add_child(stalls)
+	Placeable.apply_layer(stalls, DayNight.OUTSIDE)
+	var tap: StaticBody3D = preload("res://scripts/items/garden_tap.gd").new()
+	tap.position = Vector3(HouseExterior.GARAGE.end.x + 0.08, 0.7, HouseExterior.GARAGE.get_center().y + 1.5)
+	tap.rotation.y = PI / 2.0
+	world.add_child(tap)
+	Placeable.apply_layer(tap, DayNight.OUTSIDE)
+	var crate := Placeable.create("storage_crate")
+	crate.title = "Starter crate"
+	for item: Array in [["planter", 2], ["seeds_tomato", 6], ["seeds_lettuce", 6], ["seeds_sunflower", 4],
+			["watering_can", 1, {"water": WateringCan.CAPACITY}], ["solar_panel", 2], ["battery", 1],
+			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1]]:
+		crate.contents.add(item[0], item[1], item[2] if item.size() > 2 else {})
+	placed_root.add_child(crate)
+	var g := HouseExterior.GARAGE
+	crate.global_position = Vector3(g.end.x - 0.6, 0.0, g.position.y + 2.4)
+	crate.rotation.y = PI / 2.0
+	Placeable.apply_layer(crate, DayNight.OUTSIDE)
+
+
+## Render layer for a spot: game room 1, bedroom 2, outside DayNight.OUTSIDE.
+func layer_for(pos: Vector3) -> int:
+	if not is_indoors(pos):
+		return DayNight.OUTSIDE
+	var bed := bedroom.center
+	if absf(pos.x - bed.x) < Bedroom.SIZE.x / 2.0 + 0.4 and absf(pos.z - bed.z) < Bedroom.SIZE.z / 2.0 + 0.1:
+		return 2
+	return 1
 
 
 ## True while the player is inside the house (either room).
@@ -327,6 +384,10 @@ func _spawn_player() -> void:
 	player.interacted.connect(_on_player_interacted)
 	player.remove_requested.connect(_on_player_remove_requested)
 	player.menu_requested.connect(_open_menu)
+	player.placed_root = placed_root
+	player.drops_root = drops_root
+	player.layer_for = layer_for
+	player.toast_requested.connect(show_toast)
 
 
 # ---------------------------------------------------------------- game shelves
@@ -489,6 +550,13 @@ func _build_hud() -> void:
 
 	_prompt_label = _make_hud_label(24)
 	bottom.add_child(_prompt_label)
+	bottom.offset_top = -190.0
+	bottom.offset_bottom = -88.0
+
+	inventory_ui = InventoryUI.new()
+	hud.add_child(inventory_ui)
+	inventory_ui.setup(player)
+	player.inventory_requested.connect(inventory_ui.open)
 
 
 func _make_hud_label(font_size: int) -> Label:

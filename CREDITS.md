@@ -1,5 +1,7 @@
 # Credits
 
+The item icons in `assets/icons/` were drawn for this project (in code, with cairo) and are released under CC0 like the rest. All items, names and art are original.
+
 Every texture and model in `assets/` comes from [Poly Haven](https://polyhaven.com) and is released under [CC0](https://polyhaven.com/license) (public domain). No attribution is required; they're listed here anyway, with thanks.
 
 ## Textures (albedo, normal, roughness and ambient occlusion; the floors and the island's grass at 2k, the rest at 1k)

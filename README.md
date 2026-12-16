@@ -64,11 +64,40 @@ A purple sports car waits in the garage (open the roller door with E). E on the 
 
 Anything you're carrying can go in it: look at the car and press E, and it rides on the passenger seat (four things at most); pick it up to take it out again.
 
+Look at the car and press Tab to open its boot: 12 slots for goods and pocketed things, separate from the passenger seat. Hard crashes dent it: the dashboard shows DAMAGED below 60%, and a battered car pulls less. A repair kit (LMB on the car, from outside) fixes half the damage.
+
 It runs on fuel: a 40 litre tank that lasts about four and a half minutes flat out, shown on the dashboard. Fill up at the station at the west end of town (park by a pump, get out, E on the pump), or carry the jerrycan from the garage to the car and press RMB to pour in its 10 litres; RMB at a pump fills the jerrycan again. With an empty tank the engine does nothing.
+
+## Inventory, the garden and solar power
+
+You have a backpack: a hotbar of 9 slots along the bottom of the screen (1-9 or the mouse wheel to pick one) and 18 more slots behind it. Tab opens the backpack window: drag things between slots, Shift+click to move a stack straight across (to a crate or the car boot, or between hotbar and backpack), drag one out of the window to drop it.
+
+Everything small goes in it. Tap E on the mug, a book, the remote, the controller or anything you've dropped and it goes into your backpack; pick its slot and it comes out into your hands, switch away and it goes back. Hold E still carries things in your hands (game cases only ever go in your hands that way; G pockets whatever you're carrying). Q drops one of what you've selected, Shift+Q the whole stack. If the backpack's full, tap E carries the thing instead, and goods you're given land at your feet.
+
+The items are all original, in the spirit of solarpunk builders and road-trip games:
+
+| Item | What it does |
+| --- | --- |
+| Solar panel | Charges battery banks within 12 m while the sun is up (nothing indoors or at night) |
+| Wind turbine | A little power, day and night |
+| Battery bank | Stores 100 units; four LEDs show how full it is |
+| Garden lamp | Lights up at night if a charged battery bank is within 12 m, and slowly drains it |
+| Planter box | Sow seeds with LMB, water it with the watering can, harvest with E when it's ripe (8 game hours of growing; each watering lasts 6). Tomatoes give 3, lettuce and sunflowers 1, plus 2 seeds back |
+| Seeds | Tomato, lettuce and sunflower |
+| Watering can | Holds 5 waterings (the blue bar on its slot). Fill it at a rain barrel or the garden tap on the garage's east wall |
+| Rain barrel | Fills up slowly outdoors |
+| Storage crate | 12 slots. Look at it and press E or Tab |
+| Tomato, lettuce, sunflower | Your harvest. LMB eats one |
+| Repair kit | Fixes half the car's damage |
+| Camping lantern | Lights up around you while it's in your hand |
+
+Placeable things (panels, batteries, turbines, lamps, planters, barrels, crates) show a green ghost where they'll go when selected: look at flat ground up to 5.5 m away, R turns it, LMB puts it down (the ghost turns red if something's in the way). Hold E on something you've put down to pick it back up; a planter with a crop or a crate with things in it says so first.
+
+A starter crate in the garage has a couple of planters, seeds, the watering can, two panels, a battery bank, lamps, a rain barrel, repair kits and the lantern. More is free in town: three market stalls on the pavement in front of the shops (SEED & SOIL, SUNWORKS and ROAD READY) hand out whatever you take with E. There's no hunger or survival: it's all just for building a little garden.
 
 ## Saving
 
-The launcher picks up where you left it. It saves every minute, when you start a game, and when you quit (or close the window): where you are, or that you're in the car; the time of day; which doors and drawers are open; the room lights, TV and radio; where every loose object is (the mug, the remote, the jerrycan and how full it is...); and the car: where it's parked, its fuel, headlights, radio and what's on the passenger seat. Game cases aren't saved: they live on their shelves, built from your library.
+The launcher picks up where you left it. It saves every minute, when you start a game, and when you quit (or close the window): where you are, or that you're in the car; the time of day; which doors and drawers are open; the room lights, TV and radio; where every loose object is (the mug, the remote, the jerrycan and how full it is...); the car: where it's parked, its fuel, headlights, radio, condition, its boot and what's on the passenger seat; your backpack and which slot is selected; and everything you've put down (with each planter's crop, each battery's charge, each barrel's water and each crate's contents) and anything you dropped. Game cases aren't saved: they live on their shelves, built from your library.
 
 The save is `save.json` in the launcher's user folder (`%APPDATA%\Godot\app_userdata\Game Room Launcher` on Windows). It's written to a temporary file and then moved into place, so a crash mid-save can't break it; if it's ever unreadable, the house just starts fresh and says so. **Start over** in the Esc menu (click it twice) deletes the save and rebuilds everything as new.
 
@@ -80,10 +109,15 @@ The save is `save.json` in the launcher's user folder (`%APPDATA%\Godot\app_user
 | Mouse | Look |
 | Shift | Sprint |
 | Space | Jump |
-| E (tap) | Use what you're looking at: open a door or drawer, flip a switch, turn the TV or radio on, sit down, open the PC library, play the arcade, close the running game (console or TV). Small things (controller, mug, book, remote) get picked up. Game cases don't react to a tap: hold E to carry one to the console |
-| E (hold) | Take a game case off its shelf |
+| E (tap) | Use what you're looking at: open a door, drawer or crate, flip a switch, turn the TV or radio on, sit down, open the PC library, play the arcade, close the running game (console or TV), harvest a ripe planter, take something from a stall. Small things (controller, mug, book, remote, dropped goods) go into your backpack. Game cases don't react to a tap: hold E to carry one to the console |
+| E (hold) | Carry something in your hands (take a game case off its shelf); pick up something you put down |
 | E (carrying) | Drop it. At the console with a game case: insert it and play |
-| Left mouse | Throw what you're carrying |
+| 1-9 / mouse wheel | Select a hotbar slot |
+| Tab (or I) | Backpack window; looking at a crate or the car, theirs too |
+| Left mouse | Throw what you're carrying, or use the selected item: put it down, sow, water, eat, repair |
+| Q / Shift+Q | Drop one / the whole stack (or what you're carrying) |
+| G | Put what you're carrying into the backpack |
+| R | Turn the thing you're about to put down |
 | Right mouse | Use what you're carrying (the TV remote changes channel) |
 | F | Flashlight |
 | X | Remove the game you're looking at from the room (it stays installed) |
@@ -157,7 +191,7 @@ Run everything locally with one command (needs Python 3 for the mock API server)
 GODOT=/path/to/godot tests/run_tests.sh
 ```
 
-**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. Outside: the world's parts are all there; the plot and town are flat and the sea floor is below the sea; the terrain collision matches the height map on the plot and up on the hills; the sun lights only the outside and no room light leaks out; you can walk out of the front door (the open doorway is really clear: the door's collision swings with it) and stand on the porch; outside, the ambient light becomes the sky's; 13:00 is day with the lamps off and 23:00 night with them on; the garage door rolls up; Battery saver draws less of the island than High. The car: parked in the garage on its four wheels; something you carry can be put in and rides along; getting in puts you in the cockpit with the driving controls shown; W drives it out of the garage and burns fuel; you can't get out at speed; C, L and R switch camera, headlights and radio; braking and the handbrake stop it, and you get out beside it on your feet; picking the cargo back up takes it out; with an empty tank it won't go; the jerrycan pours 10 litres and refills at a pump; parked at a pump it fills up; flipped on its roof, it rights itself. Saving: with the time, doors, a drawer, the lights, TV and radio, the mug, the jerrycan and the car (parked, fuel, headlights, a book on the seat, you in the driver's seat) all changed, a brand new launcher loading the save gets every one of them back; a broken save file is refused with a message; Start over deletes the save. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
+**The smoke test** (`tests/smoke_test.gd`) builds both rooms with its own temporary library, settings and cover cache, then plays them like a person would. It checks the cases are real-size and sit correctly on their ledges (leaning back) and bookcases (spine-out, filled from eye level), the most recently played game comes first, cached covers land on cases, the TV and the posters; looking at a case focuses it with the right prompt and TV preview; tapping E on a case does nothing; holding E picks a case up and it turns to face you; inserting it into the console launches it, and one that fails to start floats back; a running game (from a fake process list) sits locked in the console and shows RUNNING on the TV, E closes it the normal way, a refused close says why, and the case goes home once the game exits; process matching handles starter .exes, letter case and shared folders; a shelf calls a dropped case home; the mug can be picked up and thrown; the door swings; the remote rides out in the nightstand drawer; light switches only switch their own room; the gaming chair, bean bag and bed each put your eyes at their own height; the radio plays; the remote flips TV channels; Esc opens the menu through Godot's real input pipeline and settings save; the PC opens the library; the arcade drops a game into the console. Outside: the world's parts are all there; the plot and town are flat and the sea floor is below the sea; the terrain collision matches the height map on the plot and up on the hills; the sun lights only the outside and no room light leaks out; you can walk out of the front door (the open doorway is really clear: the door's collision swings with it) and stand on the porch; outside, the ambient light becomes the sky's; 13:00 is day with the lamps off and 23:00 night with them on; the garage door rolls up; Battery saver draws less of the island than High. The car: parked in the garage on its four wheels; something you carry can be put in and rides along; getting in puts you in the cockpit with the driving controls shown; W drives it out of the garage and burns fuel; you can't get out at speed; C, L and R switch camera, headlights and radio; braking and the handbrake stop it, and you get out beside it on your feet; picking the cargo back up takes it out; with an empty tank it won't go; the jerrycan pours 10 litres and refills at a pump; parked at a pump it fills up; flipped on its roof, it rights itself. Inventory: the starter crate opens in the backpack window and Shift+click empties it; seeds stack and spill over; the mug pockets with a tap, comes out when its slot is selected, goes back when you switch away and leaves the backpack when dropped; a planter shows a green ghost on the lawn, goes down with LMB on the outdoor render layer, takes seeds and water, doesn't grow dry, ripens when kept watered, can't be picked up with a crop in it, harvests 3 tomatoes and goes back in the backpack with hold E; a tomato can be eaten; a midday panel charges a battery bank, a lamp lights from it at night and goes out when it's flat; the rain barrel and garden tap fill the watering can; Q drops a tomato and tap E pockets it again; with a full backpack goods land at your feet and objects get carried instead; the stalls give things away; the car boot takes the lantern, damage lowers the car's condition and a repair kit fixes half of it; the lantern lights only while selected; the hotbar shows the icons. Saving: with the time, doors, a drawer, the lights, TV and radio, the mug, the jerrycan and the car (parked, fuel, headlights, condition, the boot, a book on the seat, you in the driver's seat), the backpack (with a pocketed controller) and a half-grown planter all changed, a brand new launcher loading the save gets every one of them back; a broken save file is refused with a message; Start over deletes the save. It also covers the library, settings, scanner (fake Unity, Unreal and repack install folders, sample registry output, the checklist flow) and the PowerShell launch script (direct start for .exe, shell for .lnk, admin fallback, safe quoting).
 
 **The cover art test** talks real HTTP to `tests/mock_sgdb.py`, a small stand-in for the SteamGridDB API with the same endpoints. It checks the 600x900 lookup, the any-size fallback, games with no art, the disk cache surviving a restart, a wrong API key (one failed request, nothing remembered, retried once the key is fixed), an unreachable server, and re-downloading.
 
@@ -180,10 +214,16 @@ scripts/world/nature.gd   Trees, rocks, bushes and ferns in MultiMesh chunks
 scripts/world/garage_door.gd, mailbox.gd
 scripts/vehicles/car.gd   The sports car: arcade driving, cockpit and chase cameras, lights, radio, fuel, cargo
 scripts/vehicles/fuel_pump.gd, jerrycan.gd
+scripts/items/item_db.gd  Every item: name, kind, stack size, icon, small model
+scripts/items/inventory.gd  Slots, stacking, moving, pocketing real objects, saving
+scripts/items/placeable.gd  Things you put down; placeables/ has the panel, battery, turbine, lamp, planter, barrel, crate
+scripts/items/item_systems.gd  Runs solar power, garden lamps, growing and rain once a second
+scripts/items/supply_stall.gd, supply_sample.gd, item_pickup.gd, garden_tap.gd, watering_can.gd
+scripts/ui/inventory_ui.gd  The hotbar and the backpack window (drag and drop)
 shaders/terrain.gdshader  Grass, sand and rock blended by height and slope
 shaders/sea.gdshader      The sea
 scripts/materials.gd      Named PBR surfaces from the CC0 textures, and glTF model loading
-scripts/player.gd         First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight
+scripts/player.gd         First-person controller: focus ray, tap/hold E, carry, throw, sit, flashlight, backpack, placing
 scripts/game_case.gd      A real-size game case: cover, spine, prompt (a Pickable)
 scripts/props/            pickable, shelf (ledge/bookcase), door, drawer, light_switch, tv, tv_remote,
                           radio, chair (sofa/gaming chair/bean bag/bed), console, led_strip, pc_monitor,
