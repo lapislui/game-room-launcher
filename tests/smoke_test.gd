@@ -68,6 +68,7 @@ func _run() -> void:
 	await _check_inventory()
 	await _check_moves_sleep_and_map()
 	await _check_dream_tidy()
+	await _check_more_moves()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -1676,6 +1677,231 @@ func _check_dream_tidy() -> void:
 		_player.inventory.clear()
 		Inventory.unstash(remote, remote.home_transform.origin)
 		remote.return_home(0.0)
+
+
+## Crawling (through the hollow log), sprint-sliding, vaulting the fence,
+## climbing onto a ledge, the garage ladder up and down, leaning, head bob and
+## the landing dip, and which surface each footstep lands on.
+func _check_more_moves() -> void:
+	var main: Node = _main
+	_player.stand_up()
+	_player.input_locked = false
+	_player._crouch_toggled = false
+	_player._crawl_toggled = false
+	var isl: Island = main.world.island
+
+	# Stand -> crouch -> crawl -> stand.
+	_player.global_position = Vector3(0, 0.05, 2.5)
+	_player.velocity = Vector3.ZERO
+	await _frames(10)
+	var capsule := _player._body_shape.shape as CapsuleShape3D
+	_player.cycle_stance()
+	await _frames(30)
+	if not _player.crouching or _player.crawling:
+		_fail("C once should crouch")
+	_player.cycle_stance()
+	await _frames(40)
+	if not _player.crawling or absf(capsule.height - _player.CRAWL_HEIGHT) > 0.01 or absf(_player.head.position.y - _player.CRAWL_EYE) > 0.05:
+		_fail("C twice should crawl (body %.2f, eyes %.2f)" % [capsule.height, _player.head.position.y])
+	_player.cycle_stance()
+	await _frames(40)
+	if _player.crouching or _player.crawling or absf(capsule.height - _player.BODY_HEIGHT) > 0.01:
+		_fail("C a third time should stand you up")
+
+	# The hollow log: too low to crouch through, fine crawling.
+	var log_body: Node3D = main.find_child("HollowLog", true, false)
+	if log_body == null:
+		_fail("There should be a hollow log in the yard")
+		return
+	var entry := log_body.global_position + Vector3(2.7, 0, 0)
+	_player.global_position = Vector3(entry.x, isl.height_at(entry.x, entry.z) + 0.05, entry.z)
+	_player.rotation.y = PI / 2.0  # facing -X, into the log
+	_player.head.rotation.x = 0.0
+	_player.cycle_stance()
+	await _frames(20)
+	Input.action_press("move_forward")
+	await _seconds(2.0)
+	Input.action_release("move_forward")
+	if _player.global_position.x < log_body.global_position.x + 1.2:
+		_fail("Crouching shouldn't fit through the log (got to x %.2f)" % _player.global_position.x)
+	_player.cycle_stance()
+	await _frames(30)
+	Input.action_press("move_forward")
+	await _seconds(5.5)
+	Input.action_release("move_forward")
+	if _player.global_position.x > log_body.global_position.x - 1.7:
+		_fail("Crawling should get you through the log (x %.2f, log ends at %.2f)" % [_player.global_position.x, log_body.global_position.x - 1.6])
+	_player.cycle_stance()
+	await _frames(40)
+	if _player.crawling or _player.crouching:
+		_fail("Out of the log you should be able to stand")
+
+	# Sprint, then crouch: a slide.
+	_player.global_position = Vector3(0.0, isl.height_at(0.0, 12.0) + 0.05, 12.0)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = -PI / 2.0  # facing +X, along the front yard
+	await _frames(5)
+	Input.action_press("sprint")
+	Input.action_press("move_forward")
+	await _seconds(1.0)
+	if not _player.can_slide():
+		_fail("Sprinting should let you slide (speed %.1f)" % Vector2(_player.velocity.x, _player.velocity.z).length())
+	_player.cycle_stance()
+	await _frames(3)
+	var slide_speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+	if not _player.sliding or slide_speed < _player.SPRINT_SPEED or not _player.crouching:
+		_fail("Crouching mid-sprint should slide, fast and low (%.1f m/s)" % slide_speed)
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	await _seconds(_player.SLIDE_TIME + 0.4)
+	if _player.sliding or _player.crouching:
+		_fail("The slide should end, and you stand back up")
+
+	# Vault the west fence.
+	var fence_x: float = HouseExterior.FENCE.position.x
+	_player.global_position = Vector3(fence_x + 1.0, isl.height_at(fence_x + 1.0, 10.0) + 0.05, 10.0)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = PI / 2.0  # facing -X, the fence
+	await _frames(20)
+	var ledge: Dictionary = _player.find_ledge()
+	if ledge.get("kind", "") != "vault":
+		_fail("The fence should be vaultable (%s)" % str(ledge))
+	Input.action_press("jump")
+	await _frames(2)
+	Input.action_release("jump")
+	await _seconds(1.0)
+	if _player.global_position.x > fence_x - 0.3 or _player.traversing:
+		_fail("Space at the fence should vault over it (x %.2f)" % _player.global_position.x)
+
+	# Climb onto a chest-high block.
+	var block := StaticBody3D.new()
+	block.add_child(Build.box_shape(Vector3(2.0, 1.4, 2.0)))
+	main.add_child(block)
+	var ground := isl.height_at(4.0, 12.0)
+	block.global_position = Vector3(4.0, ground + 0.7, 12.0)
+	_player.global_position = Vector3(4.0, ground + 0.05, 13.5)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0  # facing -Z, the block
+	await _frames(20)
+	if _player.find_ledge().get("kind", "") != "mantle":
+		_fail("A 1.4 m block should be climbable (%s)" % str(_player.find_ledge()))
+	Input.action_press("jump")
+	await _frames(2)
+	Input.action_release("jump")
+	await _seconds(1.2)
+	if absf(_player.global_position.y - (ground + 1.4)) > 0.15:
+		_fail("Space at the block should climb up onto it (feet %.2f, top %.2f)" % [_player.global_position.y, ground + 1.4])
+	block.free()
+	await _seconds(0.8)
+
+	# The ladder up the garage: on, up, off onto the roof; then back down.
+	var ladder: Ladder = main.find_child("Ladder", true, false)
+	if ladder == null:
+		_fail("The garage should have a ladder")
+		return
+	_player.global_position = ladder.climb_point(0.05)
+	await _frames(10)
+	ladder.use(_player)
+	if _player.climbing != ladder:
+		_fail("E on the ladder should start climbing")
+	Input.action_press("move_forward")
+	await _seconds(2.5)
+	Input.action_release("move_forward")
+	await _seconds(0.8)
+	var roof_y: float = ladder.top_exit().y
+	if _player.climbing or absf(_player.global_position.y - roof_y) > 0.2:
+		_fail("Climbing to the top should put you on the garage roof (feet %.2f, roof %.2f)" % [_player.global_position.y, roof_y])
+	if _player.surface_under() != "stone":
+		_fail("The garage roof should sound like stone, not '%s'" % _player.surface_under())
+	ladder.use(_player)
+	if _player.climbing != ladder or absf(_player.global_position.y - ladder.top_y()) > 0.05:
+		_fail("Getting on the ladder from the roof should start at the top")
+	Input.action_press("move_back")
+	await _seconds(2.5)
+	Input.action_release("move_back")
+	await _seconds(0.5)
+	if _player.climbing or _player.global_position.y > 0.3:
+		_fail("Climbing all the way down should step you off at the bottom (feet %.2f)" % _player.global_position.y)
+
+	# Lean: Alt + D peeks right without stepping.
+	_player.global_position = Vector3(0, 0.05, 1.5)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0
+	await _frames(20)
+	var x_before: float = _player.global_position.x
+	Input.action_press("lean")
+	Input.action_press("move_right")
+	await _seconds(0.6)
+	if _player.head.position.x < 0.25 or _player.head.rotation.z > -0.08 or absf(_player.global_position.x - x_before) > 0.1:
+		_fail("Alt+D should lean right (head %.2f, tilt %.2f, moved %.2f)" % [_player.head.position.x, _player.head.rotation.z, _player.global_position.x - x_before])
+	Input.action_release("move_right")
+	Input.action_release("lean")
+	await _seconds(0.6)
+	if absf(_player.head.position.x) > 0.02:
+		_fail("Letting go of Alt should straighten up")
+
+	# Head bob while walking, none with it turned off; the dip on landing.
+	_player.head_bob = true
+	var low := 1.0
+	var high := -1.0
+	Input.action_press("move_back")
+	for i in 60:
+		await physics_frame
+		low = minf(low, _player.camera.position.y)
+		high = maxf(high, _player.camera.position.y)
+	if high - low < 0.02:
+		_fail("Walking should bob your head (%.3f)" % (high - low))
+	_player.head_bob = false
+	await _seconds(0.8)
+	Input.action_release("move_back")
+	if _player.camera.position.length() > 0.005:
+		_fail("With head bob off the view should stay steady (%.3f)" % _player.camera.position.length())
+	_player.head_bob = true
+	var drop := Vector3(-6.0, 0.0, 12.0)
+	_player.global_position = Vector3(drop.x, isl.height_at(drop.x, drop.z) + 4.0, drop.z)
+	_player.velocity = Vector3.ZERO
+	var dip := 0.0
+	for i in 90:
+		await physics_frame
+		dip = maxf(dip, _player._dip)
+	if dip < 0.05:
+		_fail("Landing from a height should dip your view (%.3f)" % dip)
+
+	# What footsteps sound like where.
+	var beach := Vector3.ZERO
+	var shallows := Vector3.ZERO
+	for k in 200:
+		var z := 10.0 + Island.RADIUS - 40.0 + k * 0.5
+		var h := isl.height_at(40.0, z)
+		if beach == Vector3.ZERO and h > Island.SEA_LEVEL + 0.2 and h < Island.SEA_LEVEL + 1.0:
+			beach = Vector3(40.0, h, z)
+		if shallows == Vector3.ZERO and h < Island.SEA_LEVEL - 0.15 and h > Island.SEA_LEVEL - 0.7:
+			shallows = Vector3(40.0, h, z)
+	var spots := {
+		"grass": Vector3(-6.0, isl.height_at(-6.0, 12.0), 12.0),
+		"road": Vector3(45.0, isl.height_at(45.0, 27.5), 27.5),
+		"wood": Vector3(0.0, 0.0, 0.5),
+		"stone": Vector3(HouseExterior.GARAGE.position.x + 0.8, 0.0, HouseExterior.GARAGE.position.y + 1.5),
+		"sand": beach,
+		"water": shallows,
+	}
+	for surface: String in spots:
+		var at: Vector3 = spots[surface]
+		if at == Vector3.ZERO:
+			_fail("Couldn't find a %s spot to test" % surface)
+			continue
+		_player.global_position = at + Vector3(0, 0.03, 0)
+		_player.velocity = Vector3.ZERO
+		await physics_frame
+		var heard: String = _player.surface_under()
+		if heard != surface:
+			_fail("Footsteps at %s should sound like %s, not '%s'" % [at, surface, heard])
+	for sound in ["step_grass", "step_sand", "step_road", "step_stone", "step_wood", "step_water", "step_metal"]:
+		if Sfx.stream(sound) == null or Sfx.stream(sound).data.size() < 100:
+			_fail("Missing footstep sound %s" % sound)
+	_player.global_position = Vector3(0, 0.05, 2.0)
+	_player.velocity = Vector3.ZERO
+	await _frames(10)
 
 
 ## Save and load: change the house, save, build a fresh launcher from the save

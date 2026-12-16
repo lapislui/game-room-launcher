@@ -58,6 +58,16 @@ const GLIDE_FAST := 12.0
 const GLIDE_FAST_SINK := 3.6
 const GLIDE_SLOW := 5.0
 const GLIDE_SLOW_SINK := 1.1
+const CRAWL_SPEED := 1.1
+const CRAWL_HEIGHT := 0.7  # the smallest a capsule this wide can be: fits under 0.8 m
+const CRAWL_EYE := 0.45
+const SLIDE_TIME := 0.8
+const SLIDE_BOOST := 8.0  # m/s at the start of a slide
+const SLIDE_FROM_SPEED := 5.0  # sprinting at least this fast to slide
+const CLIMB_SPEED := 2.2  # ladders
+const LEAN_DISTANCE := 0.38
+const LEAN_ROLL := 0.14
+const BOB_AMOUNT := 0.032
 
 ## Set by main.gd while a dialog is open: no looking, moving or interacting.
 var input_locked := false
@@ -72,6 +82,25 @@ var _solid_again_in := 0
 var flashlight_on := false
 var crouching := false
 var _crouch_toggled := false
+var _crawl_toggled := false
+var crawling := false
+var sliding := false
+var _slide_left := 0.0
+var _slide_dir := Vector3.ZERO
+## The ladder you're on, if any.
+var climbing: Node3D = null
+var _climb_rung := 0.0
+## Mid-vault or climbing onto a ledge: the move plays out by itself.
+var traversing := false
+var lean := 0.0  # -1 left .. 1 right
+var head_bob := true  # head bob and the dip on landing (a setting)
+var _bob_phase := 0.0
+var _bob_amount := 0.0
+var _dip := 0.0
+var _was_on_floor := true
+var _fall_speed := 0.0
+## Where footsteps land on the island's own ground (set by main).
+var island: Island
 var swimming := false
 var gliding := false
 var _glider: Node3D
@@ -204,6 +233,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
 			select(i)
 			return
+	if climbing and event.is_action_pressed("interact"):
+		stop_climb()
+		return
 	if event.is_action_pressed("sleep") and is_on_bed():
 		sleep_requested.emit()
 	elif event.is_action_pressed("map"):
@@ -225,7 +257,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("flashlight"):
 		toggle_flashlight()
 	elif event.is_action_pressed("crouch_toggle"):
-		_crouch_toggled = not _crouch_toggled
+		cycle_stance()
 	elif event.is_action_pressed("throw") and held:
 		throw_held()
 	elif event.is_action_pressed("throw"):
@@ -371,9 +403,11 @@ func sit(chair: Node) -> void:
 	if held:
 		drop_held()
 	_crouch_toggled = false
+	_crawl_toggled = false
 	if crouching:
 		_set_body_height(BODY_HEIGHT)
 		crouching = false
+		crawling = false
 	head.position.y = EYE_HEIGHT
 	seated_on = chair
 	_body_shape.disabled = true
@@ -464,6 +498,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _move(delta: float) -> void:
+	if traversing:
+		_update_view(delta)
+		return
+	if climbing:
+		_climb(delta)
+		_update_view(delta)
+		return
 	_update_crouch(delta)
 	var feet := global_position.y
 	# In the sea: swim once the water's past your waist; wade out on the beach.
@@ -473,36 +514,72 @@ func _move(delta: float) -> void:
 		swimming = feet < water_level - SWIM_DEPTH
 	if swimming:
 		set_gliding(false)
+		_end_slide()
 		_swim(delta)
+		_update_view(delta)
 		return
 	if gliding:
 		_glide(delta)
+		_update_view(delta)
 		return
 
+	var jump := not input_locked and Input.is_action_just_pressed("jump")
 	if not is_on_floor():
 		velocity.y -= gravity * delta
-		if not input_locked and Input.is_action_just_pressed("jump") and velocity.y < 1.0 and can_glide():
-			set_gliding(true)
-	elif not input_locked and Input.is_action_just_pressed("jump"):
+		_fall_speed = maxf(_fall_speed, -velocity.y)
+		if jump:
+			if not try_ledge():
+				if velocity.y < 1.0 and can_glide():
+					set_gliding(true)
+	elif jump:
 		if crouching:
 			_crouch_toggled = false  # jump stands you up
-		else:
+			_crawl_toggled = false
+		elif not try_ledge():
 			velocity.y = JUMP_VELOCITY
+	if traversing:
+		return
+	if not input_locked and Input.is_action_just_pressed("crouch") and can_slide():
+		start_slide()
 
 	var input_dir := Vector2.ZERO
 	if not input_locked:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	var speed := SPRINT_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
-	if crouching:
-		speed = CROUCH_SPEED
-	var weight := clampf(ACCELERATION * delta, 0.0, 1.0)
-	velocity.x = lerpf(velocity.x, direction.x * speed, weight)
-	velocity.z = lerpf(velocity.z, direction.z * speed, weight)
+	# Lean: hold Alt and press A or D to peek round a corner without stepping out.
+	var lean_to := 0.0
+	if not input_locked and Input.is_action_pressed("lean") and is_on_floor() and not sliding:
+		lean_to = signf(input_dir.x)
+		input_dir.x = 0.0
+	lean = move_toward(lean, lean_to, delta * 5.0)
 
+	var weight := clampf(ACCELERATION * delta, 0.0, 1.0)
+	if sliding:
+		_slide_left -= delta
+		var t := clampf(_slide_left / SLIDE_TIME, 0.0, 1.0)
+		var slide_speed := lerpf(CROUCH_SPEED, SLIDE_BOOST, t * t)
+		velocity.x = _slide_dir.x * slide_speed
+		velocity.z = _slide_dir.z * slide_speed
+		if _slide_left <= 0.0 or not is_on_floor():
+			_end_slide()
+	else:
+		var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+		var speed := SPRINT_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+		if crawling:
+			speed = CRAWL_SPEED
+		elif crouching:
+			speed = CROUCH_SPEED
+		velocity.x = lerpf(velocity.x, direction.x * speed, weight)
+		velocity.z = lerpf(velocity.z, direction.z * speed, weight)
+
+	_was_on_floor = is_on_floor()
 	move_and_slide()
 	_push_rigid_bodies()
+	if not _was_on_floor and is_on_floor():
+		_landed(_fall_speed)
+	if is_on_floor():
+		_fall_speed = 0.0
 	_footsteps()
+	_update_view(delta)
 
 
 ## The right stick turns your head like the mouse does.
@@ -518,27 +595,54 @@ func _stick_look(delta: float) -> void:
 	head.rotation.x = clampf(head.rotation.x, -limit, limit)
 
 
-# ---------------------------------------------------------------- crouching
+# ---------------------------------------------------------------- crouch, crawl, slide
 
-func _wants_crouch() -> bool:
-	if input_locked or seated_on or swimming or gliding:
-		return false
-	return _crouch_toggled or Input.is_action_pressed("crouch")
+## C (B on a pad): stand -> crouch -> crawl -> stand. Sprinting, it slides.
+func cycle_stance() -> void:
+	if can_slide():
+		start_slide()
+	elif _crawl_toggled:
+		_crawl_toggled = false
+		_crouch_toggled = false
+	elif _crouch_toggled or crouching:
+		_crawl_toggled = true
+		_crouch_toggled = true
+	else:
+		_crouch_toggled = true
+
+
+## 0 standing, 1 crouching, 2 crawling.
+func _wanted_stance() -> int:
+	if input_locked or seated_on or swimming or gliding or climbing:
+		return 0
+	if _crawl_toggled:
+		return 2
+	if _crouch_toggled or sliding or Input.is_action_pressed("crouch"):
+		return 1
+	return 0
+
+
+func stance() -> int:
+	return 2 if crawling else (1 if crouching else 0)
 
 
 func _update_crouch(delta: float) -> void:
-	var want := _wants_crouch()
-	if want != crouching:
-		if want:
-			_set_body_height(CROUCH_HEIGHT)
+	var want := _wanted_stance()
+	var now := stance()
+	if want != now:
+		var height: float = [BODY_HEIGHT, CROUCH_HEIGHT, CRAWL_HEIGHT][want]
+		if want > now or _room_for_body(height):
+			_set_body_height(height)
+			crouching = want >= 1
+			crawling = want == 2
+		elif now == 2 and want == 0 and _room_for_body(CROUCH_HEIGHT):
+			_set_body_height(CROUCH_HEIGHT)  # no room to stand: up to a crouch at least
 			crouching = true
-		elif _room_to_stand():
-			_set_body_height(BODY_HEIGHT)
-			crouching = false
-		else:
-			_crouch_toggled = true  # stay down until there's headroom
+			crawling = false
 	if seated_on == null:
-		var eye := CROUCH_EYE if crouching else EYE_HEIGHT
+		var eye: float = [EYE_HEIGHT, CROUCH_EYE, CRAWL_EYE][stance()]
+		if sliding:
+			eye -= 0.15
 		head.position.y = move_toward(head.position.y, eye, delta * 4.0)
 
 
@@ -550,16 +654,242 @@ func _set_body_height(height: float) -> void:
 
 ## Nothing above you where your head would be if you stood up.
 func _room_to_stand() -> bool:
+	return _room_for_body(BODY_HEIGHT)
+
+
+## Room for your body at `height` where you are now (or at `at`).
+func _room_for_body(height: float, at: Variant = null) -> bool:
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = BODY_RADIUS - 0.05
-	capsule.height = BODY_HEIGHT - 0.1
+	capsule.height = maxf(height - 0.1, capsule.radius * 2.0)
+	var base: Vector3 = global_position if at == null else at
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = capsule
-	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0, BODY_HEIGHT / 2.0 + 0.05, 0))
+	query.transform = Transform3D(Basis.IDENTITY, base + Vector3(0, height / 2.0 + 0.05, 0))
 	query.exclude = [get_rid()]
 	if held:
 		query.exclude.append(held.get_rid())
 	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
+
+func can_slide() -> bool:
+	return is_on_floor() and not sliding and not crouching and not input_locked and seated_on == null \
+		and Input.is_action_pressed("sprint") and Vector2(velocity.x, velocity.z).length() >= SLIDE_FROM_SPEED
+
+
+## Sprint, then crouch: a slide that carries you on, slowing to a crouch.
+func start_slide() -> void:
+	sliding = true
+	_slide_left = SLIDE_TIME
+	_slide_dir = Vector3(velocity.x, 0, velocity.z).normalized()
+	Sfx.play_at(self, "step_sand", -4.0, 0.7)
+
+
+func _end_slide() -> void:
+	sliding = false
+	_slide_left = 0.0
+
+
+# ---------------------------------------------------------------- vaulting and climbing ledges
+
+## Jump in front of something waist- to head-high: climb up onto it, or vault
+## over it if it's low and thin (a fence). Returns true if it did either.
+func try_ledge() -> bool:
+	if held or input_locked or seated_on or crawling:
+		return false
+	var ledge := find_ledge()
+	if ledge.is_empty():
+		return false
+	_end_slide()
+	var feet := global_position
+	var path: Array[Vector3] = []
+	var time := 0.0
+	if ledge["kind"] == "vault":
+		var top: Vector3 = ledge["top"]
+		path = [feet, Vector3(top.x, top.y + 0.5, top.z), ledge["to"]]
+		time = 0.55
+	else:
+		var to: Vector3 = ledge["to"]
+		path = [feet, Vector3(feet.x, to.y + 0.25, feet.z), to]
+		time = 0.3 + (to.y - feet.y) * 0.2
+	_traverse(path, time, ledge["kind"] == "vault")
+	return true
+
+
+func find_ledge() -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var forward := -global_basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	var feet := global_position
+	var wall_at := -1.0
+	for h: float in [0.35, 0.8, 1.3]:
+		var hit := _cast(space, feet + Vector3(0, h, 0), feet + Vector3(0, h, 0) + forward * (BODY_RADIUS + 0.65))
+		if not hit.is_empty():
+			wall_at = Vector2(hit["position"].x - feet.x, hit["position"].z - feet.z).length()
+			break
+	if wall_at < 0.0:
+		return {}
+	# The top: look down just past the front face (thin things like fence rails too).
+	var top := Vector3.ZERO
+	var found := false
+	for extra: float in [0.04, 0.15, 0.3]:
+		var probe: Vector3 = feet + forward * (wall_at + extra) + Vector3(0, 2.3, 0)
+		var down := _cast(space, probe, probe + Vector3(0, -2.3 + 0.3, 0))
+		if down.is_empty() or (down["normal"] as Vector3).y < 0.7:
+			continue
+		var h: float = down["position"].y - feet.y
+		if h >= 0.45 and h <= 2.0:
+			top = down["position"]
+			found = true
+			break
+	if not found:
+		return {}
+	var height := top.y - feet.y
+	# Low and thin, with ground further down on the far side: vault over.
+	if height <= 1.3:
+		var far := feet + forward * (wall_at + 0.95) + Vector3(0, height + 0.3, 0)
+		var land := _cast(space, far, far + Vector3(0, -(height + 3.0), 0))
+		if not land.is_empty() and land["position"].y < top.y - 0.35 and _room_for_body(BODY_HEIGHT, land["position"]):
+			return {"kind": "vault", "top": top, "to": land["position"]}
+	# Otherwise up onto it, if there's room to stand (or crouch) on top.
+	var onto := top + forward * 0.35 + Vector3(0, 0.03, 0)
+	if _room_for_body(BODY_HEIGHT, onto) or _room_for_body(CROUCH_HEIGHT, onto):
+		return {"kind": "mantle", "top": top, "to": onto}
+	return {}
+
+
+func _cast(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	query.exclude = [get_rid()]
+	if held:
+		query.exclude.append(held.get_rid())
+	return space.intersect_ray(query)
+
+
+## Plays a climb or vault along a curve through `path`, ghosting through the
+## obstacle on the way. Momentum carries on after a vault.
+func _traverse(path: Array[Vector3], time: float, keep_going: bool) -> void:
+	traversing = true
+	_body_shape.disabled = true
+	var forward := Vector3(velocity.x, 0, velocity.z)
+	velocity = Vector3.ZERO
+	Sfx.play_at(self, "throw", -8.0, 0.8 if keep_going else 0.6)
+	var tween := create_tween()
+	tween.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	tween.tween_method(func(t: float) -> void:
+		var eased := ease(t, -1.6)
+		var a := path[0].lerp(path[1], eased)
+		var b := path[1].lerp(path[2], eased)
+		global_position = a.lerp(b, eased),
+		0.0, 1.0, time)
+	tween.tween_callback(func() -> void:
+		global_position = path[2]
+		_body_shape.disabled = false
+		traversing = false
+		_fall_speed = 0.0
+		if keep_going:
+			velocity = forward.normalized() * maxf(forward.length(), WALK_SPEED) if forward.length() > 0.1 else Vector3.ZERO
+		_footstep_sound(-6.0))
+
+
+# ---------------------------------------------------------------- ladders
+
+func start_climb(ladder: Node3D) -> void:
+	if held or climbing:
+		return
+	set_gliding(false)
+	_end_slide()
+	_crouch_toggled = false
+	_crawl_toggled = false
+	_set_body_height(BODY_HEIGHT)
+	crouching = false
+	crawling = false
+	climbing = ladder
+	velocity = Vector3.ZERO
+	add_collision_exception_with(ladder)
+	rotation.y = ladder.global_rotation.y  # face the ladder
+	var start_y := clampf(global_position.y, ladder.bottom_y(), ladder.top_y())
+	if global_position.y > ladder.top_y() - 0.2:
+		start_y = ladder.top_y()  # getting on from the top
+	global_position = ladder.climb_point(start_y)
+
+
+func stop_climb(push_off := true) -> void:
+	if climbing == null:
+		return
+	var ladder := climbing
+	climbing = null
+	if push_off:
+		velocity = ladder.global_basis.z * 1.5
+	remove_collision_exception_with.call_deferred(ladder)
+
+
+func _climb(delta: float) -> void:
+	var ladder := climbing
+	if not is_instance_valid(ladder):
+		climbing = null
+		return
+	if not input_locked and Input.is_action_just_pressed("jump"):
+		stop_climb()
+		return
+	var up := 0.0
+	if not input_locked:
+		up = -Input.get_axis("move_forward", "move_back")
+	var y := global_position.y + up * CLIMB_SPEED * delta
+	_climb_rung += absf(up) * CLIMB_SPEED * delta
+	if _climb_rung >= 0.32:
+		_climb_rung = 0.0
+		Sfx.play_at(self, "step_metal", -10.0, randf_range(0.9, 1.1))
+	if up > 0.0 and y >= ladder.top_y():
+		climbing = null
+		remove_collision_exception_with.call_deferred(ladder)
+		var top_point: Vector3 = ladder.top_exit()
+		_traverse([global_position, Vector3(global_position.x, top_point.y + 0.3, global_position.z), top_point], 0.5, false)
+		return
+	if up < 0.0 and y <= ladder.bottom_y():
+		global_position = ladder.climb_point(ladder.bottom_y())
+		stop_climb(false)
+		return
+	velocity = Vector3.ZERO
+	global_position = ladder.climb_point(clampf(y, ladder.bottom_y(), ladder.top_y()))
+
+
+# ---------------------------------------------------------------- the view: bob, landing dip, lean
+
+func _landed(fall_speed: float) -> void:
+	if fall_speed < 2.5:
+		return
+	if head_bob:
+		_dip = clampf((fall_speed - 2.0) * 0.035, 0.02, 0.28)
+	_footstep_sound(clampf(-12.0 + fall_speed, -12.0, -2.0))
+	if fall_speed > 7.0:
+		Sfx.play_at(self, "thud", -6.0, 0.7)
+
+
+func _update_view(delta: float) -> void:
+	var speed := Vector2(velocity.x, velocity.z).length()
+	var walking := is_on_floor() and not sliding and not traversing and not climbing and speed > 0.5
+	var target := 0.0
+	if head_bob and walking:
+		target = BOB_AMOUNT * clampf(speed / WALK_SPEED, 0.5, 1.5) * (0.5 if crouching else 1.0)
+		_bob_phase += delta * speed * 2.6
+	_bob_amount = move_toward(_bob_amount, target, delta * 0.15)
+	_dip = move_toward(_dip, 0.0, delta * (0.9 if _dip > 0.06 else 0.4))
+	camera.position = Vector3(sin(_bob_phase) * _bob_amount * 0.6, sin(_bob_phase * 2.0) * _bob_amount - _dip, 0)
+	# Lean: slide the head sideways (stopping short of walls) and tilt it.
+	if not gliding:
+		var side := 0.0
+		if absf(lean) > 0.01:
+			var dir := global_basis.x * signf(lean)
+			var from := global_position + Vector3(0, head.position.y, 0)
+			var hit := _cast(get_world_3d().direct_space_state, from, from + dir * (LEAN_DISTANCE + 0.2))
+			var room := LEAN_DISTANCE
+			if not hit.is_empty():
+				room = maxf(0.0, from.distance_to(hit["position"]) - 0.2)
+			side = clampf(lean * LEAN_DISTANCE, -room, room)
+		head.position.x = side
+		head.rotation.z = -lean * LEAN_ROLL
 
 
 # ---------------------------------------------------------------- swimming
@@ -744,12 +1074,46 @@ func _update_prompt() -> void:
 
 
 func _footsteps() -> void:
-	if not is_on_floor():
+	if not is_on_floor() or sliding:
 		return
 	_step_travel += Vector2(velocity.x, velocity.z).length() * get_physics_process_delta_time()
-	if _step_travel >= STEP_DISTANCE:
+	var stride := STEP_DISTANCE * (0.75 if crouching else 1.0) * (1.3 if Input.is_action_pressed("sprint") else 1.0)
+	if _step_travel >= stride:
 		_step_travel = 0.0
-		Sfx.play_at(self, "step", -14.0)
+		_footstep_sound(-14.0 - (6.0 if crouching else 0.0))
+
+
+func _footstep_sound(volume_db: float) -> void:
+	var surface := surface_under()
+	if surface.is_empty():
+		return
+	Sfx.play_at(self, "step_" + surface, volume_db, randf_range(0.9, 1.1))
+
+
+## What you're standing on, for the footstep sound: grass, sand, road,
+## stone (concrete, pavements, roofs), wood (floors, decks, fences) or
+## water (wading in the shallows).
+func surface_under() -> String:
+	var hit := _cast(get_world_3d().direct_space_state, global_position + Vector3(0, 0.3, 0), global_position + Vector3(0, -0.6, 0))
+	if hit.is_empty():
+		return ""
+	var spot: Vector3 = hit["position"]
+	if spot.y < water_level + 0.05:
+		return "water"
+	var thing: Object = hit["collider"]
+	var thing_name := str((thing as Node).name) if thing is Node else ""
+	if thing_name == "Terrain":
+		if Island.road_distance(Vector2(spot.x, spot.z)) < Island.ROAD_HALF_WIDTH:
+			return "road"
+		return "sand" if spot.y < water_level + 1.3 else "grass"
+	if thing is Placeable or thing is Ladder:
+		return "wood"
+	for word in ["Garage", "Porch", "Pavement", "Station", "Roof", "Kiosk", "Concrete", "Car"]:
+		if thing_name.contains(word):
+			return "stone"
+	if thing is VehicleBody3D:
+		return "stone"
+	return "wood"  # floors, decks, benches, fences, furniture
 
 
 func _push_rigid_bodies() -> void:

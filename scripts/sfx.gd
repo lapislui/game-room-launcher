@@ -34,7 +34,8 @@ static func stream(sound: String) -> AudioStreamWAV:
 
 
 static func names() -> Array[String]:
-	return ["click", "door_open", "door_close", "drawer", "pickup", "throw", "thud", "chime", "step", "sit", "engine"]
+	return ["click", "door_open", "door_close", "drawer", "pickup", "throw", "thud", "chime", "step", "sit", "engine",
+		"step_wood", "step_grass", "step_sand", "step_road", "step_stone", "step_water", "step_metal"]
 
 
 static func _make(sound: String) -> AudioStreamWAV:
@@ -90,6 +91,32 @@ static func _make(sound: String) -> AudioStreamWAV:
 		"step":  # footstep on a wooden floor
 			samples = _lowpass(_render(0.09, func(t: float) -> float:
 				return (rng.randf_range(-1, 1) * 0.7 + sin(TAU * 110.0 * t) * 0.5) * exp(-t * 45.0)), 0.3)
+		"step_wood":  # a hollow knock on boards
+			samples = _lowpass(_render(0.11, func(t: float) -> float:
+				return (rng.randf_range(-1, 1) * 0.55 + sin(TAU * 105.0 * t) * 0.6 + sin(TAU * 230.0 * t) * 0.2) * exp(-t * 40.0)), 0.3)
+		"step_grass":  # a soft swish and rustle
+			samples = _lowpass(_render(0.16, func(t: float) -> float:
+				var swell := sin(PI * minf(t / 0.16, 1.0))
+				return rng.randf_range(-1, 1) * swell * (0.55 + 0.45 * absf(sin(TAU * 60.0 * t)))), 0.22)
+		"step_sand":  # a dull, gritty crunch
+			samples = _lowpass(_render(0.18, func(t: float) -> float:
+				var grain := 1.0 if rng.randf() < 0.35 else 0.4
+				return rng.randf_range(-1, 1) * grain * exp(-t * 14.0) * minf(t * 60.0, 1.0)), 0.12)
+		"step_road":  # a sharp scuff on tarmac
+			samples = _lowpass(_render(0.09, func(t: float) -> float:
+				return (rng.randf_range(-1, 1) * 0.8 + sin(TAU * 170.0 * t) * 0.25) * exp(-t * 55.0)), 0.55)
+		"step_stone":  # a clean tap on concrete
+			samples = _render(0.08, func(t: float) -> float:
+				return (rng.randf_range(-1, 1) * 0.5 + sin(TAU * 240.0 * t) * 0.4) * exp(-t * 70.0))
+		"step_water":  # wading: a splash with a bubble
+			samples = _lowpass(_render(0.3, func(t: float) -> float:
+				var splash := rng.randf_range(-1, 1) * minf(t * 40.0, 1.0) * exp(-t * 11.0)
+				var bubble := sin(TAU * (380.0 + 900.0 * t) * t) * 0.25 * exp(-t * 18.0)
+				return splash * 0.8 + bubble), 0.28)
+		"step_metal":  # a ladder rung
+			samples = _render(0.22, func(t: float) -> float:
+				var ring := sin(TAU * 520.0 * t) * 0.3 + sin(TAU * 1340.0 * t) * 0.15
+				return (ring + rng.randf_range(-1, 1) * 0.3 * exp(-t * 80.0)) * exp(-t * 16.0))
 		"sit":  # chair creak
 			samples = _render(0.25, func(t: float) -> float:
 				return (fmod(t * 120.0, 1.0) * 2.0 - 1.0) * 0.2 * exp(-t * 9.0))

@@ -20,6 +20,7 @@ var fov := 75.0
 var volume := 0.8  # 0..1
 var invert_y := false
 var show_hints := true
+var head_bob := true
 ## "battery" (lightest, the default), "balanced" or "high"
 var graphics := "battery"
 var last_error := ""
@@ -40,6 +41,7 @@ func load_settings() -> bool:
 	volume = 0.8
 	invert_y = false
 	show_hints = true
+	head_bob = true
 	graphics = "battery"
 	last_error = ""
 	if not FileAccess.file_exists(path):
@@ -63,6 +65,7 @@ func load_settings() -> bool:
 	volume = clampf(float(data.get("volume", 0.8)), 0.0, 1.0)
 	invert_y = bool(data.get("invert_y", false))
 	show_hints = bool(data.get("show_hints", true))
+	head_bob = bool(data.get("head_bob", true))
 	graphics = str(data.get("graphics", "battery"))
 	if not GRAPHICS_MODES.has(graphics):
 		graphics = "battery"
@@ -83,6 +86,7 @@ func save_settings() -> bool:
 		"volume": volume,
 		"invert_y": invert_y,
 		"show_hints": show_hints,
+		"head_bob": head_bob,
 		"graphics": graphics,
 	}
 	file.store_string(JSON.stringify(data, "\t"))

@@ -95,7 +95,7 @@ var _power_timer := 0.0
 ## Frame cap while you're in the room, per graphics mode (0 = the monitor's refresh rate).
 const MODE_FPS := {"battery": 30, "balanced": 60, "high": 0}
 const BACKGROUND_FPS := 10
-const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   C crouch   M map   H tidy up   F flashlight   Esc menu"
+const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   C crouch / crawl   Alt+A/D lean   Space at a ledge climb / vault   M map   H tidy up   F flashlight   Esc menu"
 const DRIVE_HINT := "W drive   S brake / reverse   A D steer   Space handbrake   C camera   L lights   R radio   E get out   Esc menu"  # tabbed out, room still visible on another screen
 const HIDDEN_FPS := 2  # minimised, or a game is running: nothing is drawn
 
@@ -184,6 +184,7 @@ func _setup_input_map() -> void:
 		"map": [KEY_M],
 		"sleep": [KEY_Z],
 		"tidy_up": [KEY_H],
+		"lean": [KEY_ALT],
 		"hotbar_prev": [],
 		"hotbar_next": [],
 		"look_left": [],
@@ -486,6 +487,7 @@ func _spawn_player() -> void:
 	player.interacted.connect(_on_player_interacted)
 	player.remove_requested.connect(_on_player_remove_requested)
 	player.menu_requested.connect(_open_menu)
+	player.island = world.island
 	player.placed_root = placed_root
 	player.drops_root = drops_root
 	player.layer_for = layer_for
@@ -786,7 +788,8 @@ func _build_menu() -> void:
 	_menu_controls["fov"] = _menu_slider(box, "Field of view", 50.0, 110.0, 1.0, "%d°")
 	_menu_controls["volume"] = _menu_slider(box, "Volume", 0.0, 1.0, 0.01, "%.0f%%", 100.0)
 	_menu_controls["invert_y"] = _menu_check(box, "Invert mouse Y")
-	_menu_controls["show_hints"] = _menu_check(box, "Show controls at the top")
+	_menu_controls["show_hints"] = _menu_check(box, "Show controls")
+	_menu_controls["head_bob"] = _menu_check(box, "Head bob and landing dip")
 
 	var graphics_row := HBoxContainer.new()
 	box.add_child(graphics_row)
@@ -880,6 +883,7 @@ func _open_menu() -> void:
 		_menu_controls[key].value_changed.emit(_menu_controls[key].value)  # refresh the number labels
 	_menu_controls["invert_y"].set_pressed_no_signal(settings.invert_y)
 	_menu_controls["show_hints"].set_pressed_no_signal(settings.show_hints)
+	_menu_controls["head_bob"].set_pressed_no_signal(settings.head_bob)
 	_menu_controls["graphics"].select(LauncherSettings.GRAPHICS_MODES.find(settings.graphics))
 	_menu.get_meta("root").visible = true
 	_lock_input()
@@ -902,6 +906,7 @@ func _read_menu() -> void:
 	settings.volume = _menu_controls["volume"].value
 	settings.invert_y = _menu_controls["invert_y"].button_pressed
 	settings.show_hints = _menu_controls["show_hints"].button_pressed
+	settings.head_bob = _menu_controls["head_bob"].button_pressed
 	settings.graphics = LauncherSettings.GRAPHICS_MODES[maxi(0, _menu_controls["graphics"].selected)]
 	_apply_settings()
 
@@ -912,6 +917,7 @@ func _apply_settings() -> void:
 	player.camera.fov = settings.fov
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(settings.volume, 0.0001)))
 	_hint_label.visible = settings.show_hints
+	player.head_bob = settings.head_bob
 	apply_graphics()
 
 

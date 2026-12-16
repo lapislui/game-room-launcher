@@ -125,6 +125,11 @@ func _build_roofs(root: Node3D) -> void:
 		var rect: Rect2 = r.grow(over)
 		var center := Vector3(rect.get_center().x, ROOF_Y + 0.15, rect.get_center().y)
 		root.add_child(Build.box_mesh(Vector3(rect.size.x, 0.3, rect.size.y), fascia, center))
+		# Solid, so you can walk about up there (glide off it!).
+		var roof_body := StaticBody3D.new()
+		roof_body.name = "HouseRoof"
+		roof_body.add_child(Build.box_shape(Vector3(rect.size.x, 0.32, rect.size.y), center + Vector3(0, 0.01, 0)))
+		root.add_child(roof_body)
 		root.add_child(Build.box_mesh(Vector3(rect.size.x - 0.1, 0.02, rect.size.y - 0.1), top, center + Vector3(0, 0.16, 0)))
 
 
@@ -229,6 +234,17 @@ func _build_garage(root: Node3D) -> void:
 	var roof := Build.box_mesh(Vector3(g.size.x + 0.6, 0.25, g.size.y + 0.6), Materials.surface("siding_dark"), Vector3(g.get_center().x, h + 0.12, g.get_center().y))
 	garage.add_child(roof)
 	garage.add_child(Build.box_mesh(Vector3(g.size.x + 0.5, 0.02, g.size.y + 0.5), Materials.surface("roof"), Vector3(g.get_center().x, h + 0.255, g.get_center().y)))
+	var roof_body := StaticBody3D.new()
+	roof_body.name = "GarageRoof"
+	roof_body.add_child(Build.box_shape(Vector3(g.size.x + 0.6, 0.27, g.size.y + 0.6), Vector3(g.get_center().x, h + 0.13, g.get_center().y)))
+	garage.add_child(roof_body)
+	# A ladder up the east wall, onto the roof.
+	var ladder := Ladder.new()
+	var roof_top := h + 0.265
+	ladder.setup(roof_top + 0.5, roof_top - 0.75, Vector3(0, roof_top + 0.02, -0.95))
+	ladder.rotation.y = PI / 2.0  # wall behind it to the west
+	ladder.position = Vector3(x1 + 0.1, 0.0, g.get_center().y - 1.6)
+	garage.add_child(ladder)
 	# Inside: a light, a work bench, some crates. Room for the car.
 	var bench := Build.static_box_mat("Workbench", Vector3(2.0, 0.9, 0.6), Vector3(g.get_center().x, 0.45, z0 + 0.5), Materials.surface("fence_wood"))
 	garage.add_child(bench)
@@ -286,6 +302,7 @@ func _build_yard(root: Node3D) -> void:
 	drive.name = "Driveway"
 	yard.add_child(drive)
 	_build_fence(yard)
+	_build_log(yard)
 	_build_mailbox(yard)
 	# Fire pit with two benches, off to the side of the lawn.
 	var pit := Materials.model("stone_fire_pit")
@@ -305,6 +322,40 @@ func _build_yard(root: Node3D) -> void:
 	var bin_body := Build.model_body("Bin", bin, Vector3(0.6, 0.98, 0.55))
 	bin_body.position = Vector3(GARAGE.position.x - 0.6, 0.07, GARAGE.end.y + 0.4)
 	yard.add_child(bin_body)
+
+
+## A big hollow log lying in the yard: crawl through it (C twice).
+func _build_log(yard: Node3D) -> void:
+	var hollow := StaticBody3D.new()
+	hollow.name = "HollowLog"
+	hollow.position = Vector3(-12.5, 0.0, 2.0)
+	yard.add_child(hollow)
+	var bark := Materials.surface("bark")
+	var inner := 0.47  # inner radius: too low to crouch through, fine for crawling
+	var wall := 0.14
+	var length := 3.2
+	var sides := 12
+	var centre_y := inner - 0.02  # the bottom face sits just under the ground
+	for k in sides:
+		var angle := k * TAU / sides
+		var mid := inner + wall / 2.0
+		var width := 2.0 * (inner + wall) * tan(PI / sides) + 0.02
+		var spot := Vector3(sin(angle) * mid, centre_y - cos(angle) * mid, 0)
+		var piece := Build.box_mesh(Vector3(width, wall, length), bark, spot, Vector3(0, 0, angle))
+		hollow.add_child(piece)
+		var shape := Build.box_shape(Vector3(width, wall, length), spot)
+		shape.rotation.z = angle
+		hollow.add_child(shape)
+	# Pale cut ends.
+	var end_wood := Build.material(Color(0.78, 0.62, 0.42), 0.9)
+	for z in [-length / 2.0, length / 2.0]:
+		for k in sides:
+			var angle := k * TAU / sides
+			var mid := inner + wall / 2.0
+			var width := 2.0 * (inner + wall) * tan(PI / sides) + 0.02
+			hollow.add_child(Build.box_mesh(Vector3(width, wall, 0.02), end_wood,
+				Vector3(sin(angle) * mid, centre_y - cos(angle) * mid, z), Vector3(0, 0, angle)))
+	hollow.rotation.y = PI / 2.0  # lying east-west
 
 
 func _build_fence(yard: Node3D) -> void:
