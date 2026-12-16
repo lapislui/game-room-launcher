@@ -66,6 +66,7 @@ func _run() -> void:
 	await _check_world()
 	await _check_car()
 	await _check_inventory()
+	await _check_moves_sleep_and_map()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -449,7 +450,8 @@ func _check_seats() -> void:
 		var eye_y: float = _player.camera.global_position.y
 		if absf(eye_y - float(seats[path])) > 0.05:
 			_fail("%s: seated eye height is %.2f, expected %.2f" % [path, eye_y, seats[path]])
-		if _player.current_prompt() != "[E]  Stand up":
+		var wanted_prompt := "[E]  Stand up      [Z]  Sleep till morning" if seat.get("style") == "bed" else "[E]  Stand up"
+		if _player.current_prompt() != wanted_prompt:
 			_fail("Seated prompt is '%s'" % _player.current_prompt())
 		_player._on_interact_pressed()
 		if _player.seated_on != null or _player._body_shape.disabled:
@@ -1406,6 +1408,226 @@ func _object_slot(inv: Inventory, node: Node) -> int:
 		if s != null and s.get("node") == node:
 			return i
 	return -1
+
+
+## Crouching (and staying down under something low), swimming in the sea and
+## diving under it, the paraglider, sleeping till morning, controller button
+## names and bindings, the backpack window with a controller, and the map.
+func _check_moves_sleep_and_map() -> void:
+	var main: Node = _main
+	_player.stand_up()
+	_player.input_locked = false
+	main.day_night.paused = true
+
+	# Crouch on the game room floor, then under a low shelf you can't stand up under.
+	_player.global_position = Vector3(0, 0.05, 2.5)
+	_player.velocity = Vector3.ZERO
+	_player._crouch_toggled = true
+	await _frames(40)
+	var capsule := _player._body_shape.shape as CapsuleShape3D
+	if not _player.crouching or absf(capsule.height - _player.CROUCH_HEIGHT) > 0.01:
+		_fail("C should crouch (body %.2f m)" % capsule.height)
+	if absf(_player.camera.global_position.y - _player.global_position.y - _player.CROUCH_EYE) > 0.05:
+		_fail("Crouching should lower your eyes to %.2f m" % _player.CROUCH_EYE)
+	var low := StaticBody3D.new()
+	low.add_child(Build.box_shape(Vector3(2, 0.2, 2)))
+	main.add_child(low)
+	low.global_position = _player.global_position + Vector3(0, 1.45, 0)
+	await _frames(3)
+	_player._crouch_toggled = false
+	await _frames(5)
+	if not _player.crouching:
+		_fail("You shouldn't stand up into something low over your head")
+	low.free()
+	_player._crouch_toggled = false
+	await _frames(40)
+	if _player.crouching or absf(capsule.height - _player.BODY_HEIGHT) > 0.01:
+		_fail("With headroom again you should stand back up")
+
+	# Swimming: deep water off the south coast.
+	var isl: Island = main.world.island
+	var sea := Vector3(40.0, 0.0, 10.0 + Island.RADIUS + 30.0)
+	if isl.height_at(sea.x, sea.z) > Island.SEA_LEVEL - 4.0:
+		_fail("Test spot should be deep sea (%.1f)" % isl.height_at(sea.x, sea.z))
+	_player.global_position = Vector3(sea.x, Island.SEA_LEVEL - 1.4, sea.z)
+	_player.velocity = Vector3.ZERO
+	await _seconds(2.5)
+	var feet: float = _player.global_position.y
+	if not _player.swimming or absf(feet - (Island.SEA_LEVEL - _player.SWIM_FLOAT)) > 0.35:
+		_fail("In deep water you should float at the surface (feet %.2f, swimming %s)" % [feet, _player.swimming])
+	if _player.is_underwater():
+		_fail("Floating, your eyes should be above the water")
+	_player._crouch_toggled = true  # crouch dives
+	await _seconds(1.2)
+	if not _player.is_underwater() or _player.global_position.y > feet - 1.0:
+		_fail("Crouch should dive under the water")
+	await _frames(2)
+	if not main._underwater.visible:
+		_fail("Under the water the screen should turn blue-green")
+	_player._crouch_toggled = false
+	await _seconds(3.0)
+	if _player.is_underwater() or main._underwater.visible:
+		_fail("Let go and you should float back up")
+
+	# The paraglider: jump in mid-air with it in the backpack.
+	var inv: Inventory = _player.inventory
+	if inv.count_of("paraglider") == 0:
+		inv.add("paraglider", 1)
+	var hill := Vector2(-6.0, 12.0)
+	var ground := isl.height_at(hill.x, hill.y)
+	_player.global_position = Vector3(hill.x, ground + 14.0, hill.y)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0
+	await _frames(20)
+	Input.action_press("jump")
+	await _frames(2)
+	Input.action_release("jump")
+	await _frames(2)
+	if not _player.gliding or not _player._glider.visible:
+		_fail("Jumping in mid-air with a paraglider should open it")
+	else:
+		await _seconds(1.5)
+		var flat := Vector2(_player.velocity.x, _player.velocity.z).length()
+		if _player.velocity.y < -2.4 or flat < _player.GLIDE_SPEED - 1.5:
+			_fail("Gliding should sink slowly and fly forward (down %.1f, forward %.1f m/s)" % [-_player.velocity.y, flat])
+		var waited := 0.0
+		while _player.gliding and waited < 12.0:
+			await _seconds(0.5)
+			waited += 0.5
+		if _player.gliding or _player._glider.visible:
+			_fail("Landing should fold the paraglider away")
+	var spare_glider := inv.count_of("paraglider")
+	for i in inv.size():
+		var s: Variant = inv.get_slot(i)
+		if s != null and s["id"] == "paraglider":
+			inv.set_slot(i, null)
+	if _player.can_glide():
+		_fail("Without a paraglider you can't glide")
+	inv.add("paraglider", maxi(1, spare_glider))
+
+	# Sleep: refused by day, otherwise the night passes, the garden grows, the game saves.
+	main.day_night.set_hour(12.0)
+	main._toast_label.text = ""
+	await main.sleep_till_morning()
+	if absf(main.day_night.hour - 12.0) > 0.01 or not String(main._toast_label.text).contains("not tired"):
+		_fail("Sleeping at noon should be refused")
+	var bed: Node = main.bedroom.bed
+	bed.use(_player)
+	if not _player.is_on_bed() or not _player.current_prompt().contains("Sleep till morning"):
+		_fail("On the bed the prompt should offer to sleep")
+	var planter := Placeable.create("planter")
+	main.placed_root.add_child(planter)
+	planter.global_position = Vector3(-12.0, isl.height_at(-12.0, 10.0), 10.0)
+	planter.set_state({"crop": "lettuce", "growth": 0.0, "water_hours": 6.0})
+	var turbine := Placeable.create("wind_turbine")
+	var battery := Placeable.create("battery")
+	for p: Node3D in [turbine, battery]:
+		main.placed_root.add_child(p)
+	turbine.global_position = Vector3(-16.0, isl.height_at(-16.0, 6.0), 6.0)
+	battery.global_position = Vector3(-14.0, isl.height_at(-14.0, 6.0), 6.0)
+	main.day_night.set_hour(22.0)
+	if FileAccess.file_exists(TEST_SAVE):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
+	await main.sleep_till_morning()
+	if absf(main.day_night.hour - main.WAKE_HOUR) > 0.01:
+		_fail("You should wake at 7:00 (it's %.2f)" % main.day_night.hour)
+	if absf(planter.growth - 6.0 / planter.GROW_HOURS) > 0.02:
+		_fail("Watered lettuce should grow for the 6 hours of water overnight (%.2f)" % planter.growth)
+	if battery.charge < 5.0:
+		_fail("The wind turbine should charge the battery bank overnight (%.1f)" % battery.charge)
+	if not FileAccess.file_exists(TEST_SAVE) or not String(main._toast_label.text).contains("Good morning"):
+		_fail("Waking up should save and say good morning")
+	if _player.input_locked or main._fade.color.a > 0.01:
+		_fail("After waking the screen should be clear and the controls back")
+	_player.stand_up()
+	for p: Node in [planter, turbine, battery]:
+		p.free()
+
+	# Controller button names and bindings.
+	if Glyphs.style_for("PS5 Controller") != Glyphs.PLAYSTATION or Glyphs.style_for("DualSense Wireless Controller") != Glyphs.PLAYSTATION \
+			or Glyphs.style_for("Xbox Series X Controller") != Glyphs.XBOX or Glyphs.style_for("USB Gamepad") != Glyphs.GENERIC:
+		_fail("Controllers should be told apart by name")
+	main.set_input_style(Glyphs.XBOX)
+	if Glyphs.translate("[E]  Open      [Hold E]  Pick up") != "[X]  Open      [Hold X]  Pick up" or not main._hint_label.text.contains("RT use"):
+		_fail("With an Xbox pad prompts should show its buttons (%s)" % Glyphs.translate("[E]  Open      [Hold E]  Pick up"))
+	main.set_input_style(Glyphs.PLAYSTATION)
+	if Glyphs.translate("[LMB]  Place      [Tab]  Boot") != "[R2]  Place      [Triangle]  Boot":
+		_fail("With a PlayStation pad prompts should show its buttons")
+	main.set_input_style(Glyphs.GENERIC)
+	if Glyphs.translate("[E]  Use") != "[X]  Use":
+		_fail("A generic pad should use the standard layout's names")
+	main.set_input_style(Glyphs.KEYBOARD)
+	for action in ["jump", "interact", "inventory", "throw", "move_forward", "look_left", "hotbar_next", "menu", "map", "car_throttle"]:
+		if not main._has_pad_event(action):
+			_fail("'%s' should have a controller binding" % action)
+	_player.input_locked = true
+	var press := InputEventJoypadButton.new()
+	press.button_index = JOY_BUTTON_LEFT_SHOULDER
+	press.pressed = true
+	Input.parse_input_event(press)
+	await process_frame
+	await process_frame
+	if not Glyphs.is_pad():
+		_fail("Pressing a controller button should switch prompts to the controller")
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_SHIFT
+	key.pressed = true
+	Input.parse_input_event(key)
+	await process_frame
+	await process_frame
+	if Glyphs.is_pad():
+		_fail("Touching the keyboard should switch prompts back")
+	_player.input_locked = false
+	var yaw_before: float = _player.rotation.y
+	Input.action_press("look_right", 1.0)
+	await _frames(15)
+	Input.action_release("look_right")
+	if _player.rotation.y >= yaw_before - 0.2:
+		_fail("The right stick should turn you (%.2f -> %.2f)" % [yaw_before, _player.rotation.y])
+
+	# The backpack window with a controller: highlight, pick up, put down.
+	var ui: InventoryUI = main.inventory_ui
+	inv.set_slot(9, {"id": "tomato", "count": 1, "data": {}})
+	inv.set_slot(10, null)
+	ui.open(null, "")
+	await process_frame
+	ui.pad_accept()
+	ui.move_cursor(Vector2.RIGHT)
+	ui.pad_accept()
+	var moved: Variant = inv.get_slot(10)
+	if moved == null or moved["id"] != "tomato" or inv.get_slot(9) != null:
+		_fail("A then right then A should move the tomato one slot along")
+	ui.close()
+
+	# The map: drawn from the island, a compass heading, the full map on M.
+	var hud: MapHUD = main.map_hud
+	var image := hud.map_texture.get_image()
+	var deep := MapHUD.world_to_pixel(Vector2(sea.x, sea.z), image.get_width() - 1)
+	var sea_pixel := image.get_pixelv(deep)
+	if sea_pixel.b < sea_pixel.r + 0.1:
+		_fail("Deep sea should be blue on the map (%s)" % sea_pixel)
+	var home_pixel := image.get_pixelv(MapHUD.world_to_pixel(Vector2(0.0, 0.0), image.get_width() - 1))
+	if absf(home_pixel.r - 0.42) > 0.02 or absf(home_pixel.g - 0.36) > 0.02:
+		_fail("The house should be marked on the map")
+	_player.rotation.y = 0.0
+	if absf(hud.heading()) > 0.01:
+		_fail("Facing -Z should read north on the compass (%.2f)" % hud.heading())
+	_player.rotation.y = -PI / 2.0
+	if absf(hud.heading() - PI / 2.0) > 0.01:
+		_fail("Facing +X should read east (%.2f)" % hud.heading())
+	var names := []
+	for m: Array in main.map_markers():
+		names.append(m[0])
+	for wanted in ["Home", "Town", "Fuel", "Market", "Car"]:
+		if not names.has(wanted):
+			_fail("The map should mark %s" % wanted)
+	main.toggle_map()
+	if not hud.is_full_map_open() or not _player.input_locked:
+		_fail("M should open the full map")
+	main.toggle_map()
+	if hud.is_full_map_open() or _player.input_locked:
+		_fail("M again should close it")
+	main.day_night.set_hour(17.0)
 
 
 ## Save and load: change the house, save, build a fresh launcher from the save

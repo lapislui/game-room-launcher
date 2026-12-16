@@ -20,6 +20,8 @@ var _info: Label
 var _container: Inventory
 var _views: Array[Panel] = []  # every slot view currently in the window
 var _backdrop: ColorRect
+var _cursor := 0  # controller: the highlighted slot in _views
+var _picked: Panel = null  # controller: the slot picked up with A, to put down on another
 
 
 func _init() -> void:
@@ -73,12 +75,14 @@ func open(container: Inventory, title: String) -> void:
 			_views.append(view)
 	for child in _backpack_grid.get_children() + _window_hotbar_grid.get_children():
 		_views.append(child)
+	_cursor = 0
+	_picked = null
 	_window.visible = true
 	_backdrop.visible = true
 	player.input_locked = true
 	player.release_held_into_pocket()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_info.text = "Drag to move.  Shift+click to move across.  Drag out of the window to drop."
+	_info.text = _help_text()
 	refresh()
 
 
@@ -94,12 +98,88 @@ func close() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _help_text() -> String:
+	if Glyphs.style == Glyphs.PLAYSTATION:
+		return "D-pad move.  Cross pick up / put down.  Square move across.  L2 drop.  Circle back."
+	if Glyphs.is_pad():
+		return "D-pad move.  A pick up / put down.  X move across.  LT drop.  B back."
+	return "Drag to move.  Shift+click to move across.  Drag out of the window to drop."
+
+
 func _input(event: InputEvent) -> void:
 	if not _window.visible:
+		return
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		if _pad_input(event):
+			get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("inventory") or event.is_action_pressed("menu") or event.is_action_pressed("interact"):
 		get_viewport().set_input_as_handled()
 		close()
+
+
+## The backpack window with a controller: a highlighted slot moved with the
+## d-pad or stick, A to pick a slot up and A again to put it down.
+func _pad_input(event: InputEvent) -> bool:
+	for dir: Array in [["ui_left", Vector2.LEFT], ["ui_right", Vector2.RIGHT], ["ui_up", Vector2.UP], ["ui_down", Vector2.DOWN]]:
+		if event.is_action_pressed(dir[0]):
+			move_cursor(dir[1])
+			return true
+	if event.is_action_pressed("ui_accept") or event.is_action_pressed("jump"):
+		pad_accept()
+	elif event.is_action_pressed("interact"):
+		var view := _views[_cursor]
+		_shift_move(view)
+	elif event.is_action_pressed("use_held"):
+		var view := _views[_cursor]
+		_drop_in_world({"inventory": view.get_meta("inventory"), "index": view.get_meta("index")})
+	elif event.is_action_pressed("crouch_toggle") or event.is_action_pressed("ui_cancel"):
+		if _picked:
+			_picked = null
+			refresh()
+		else:
+			close()
+	elif event.is_action_pressed("inventory") or event.is_action_pressed("menu"):
+		close()
+	else:
+		return false
+	return true
+
+
+func move_cursor(direction: Vector2) -> void:
+	if _views.is_empty():
+		return
+	var here := _views[_cursor].get_global_rect().get_center()
+	var best := -1
+	var best_score := INF
+	for i in _views.size():
+		var offset := _views[i].get_global_rect().get_center() - here
+		var along := offset.dot(direction)
+		if along < 4.0:
+			continue
+		var score := along + absf(offset.dot(Vector2(direction.y, direction.x))) * 3.0
+		if score < best_score:
+			best_score = score
+			best = i
+	if best >= 0:
+		_cursor = best
+		_describe(_views[_cursor])
+		refresh()
+
+
+func pad_accept() -> void:
+	var view := _views[_cursor]
+	if _picked == null:
+		if not (view.get_meta("inventory") as Inventory).is_empty_slot(view.get_meta("index")):
+			_picked = view
+	else:
+		Inventory.move(_picked.get_meta("inventory"), _picked.get_meta("index"), view.get_meta("inventory"), view.get_meta("index"))
+		_picked = null
+	refresh()
+
+
+func cursor_view() -> Panel:
+	return _views[_cursor] if _cursor < _views.size() else null
 
 
 func refresh() -> void:
@@ -251,10 +331,18 @@ func _show_slot(view: Panel) -> void:
 	var count: Label = view.get_node("Count")
 	var bar: ColorRect = view.get_node("Bar")
 	var is_selected: bool = inv == player.inventory and index == player.selected and not view.mouse_filter == Control.MOUSE_FILTER_STOP
+	var in_window := view.mouse_filter == Control.MOUSE_FILTER_STOP and _window.visible
+	var is_cursor := in_window and Glyphs.is_pad() and _cursor < _views.size() and _views[_cursor] == view
+	var is_picked := in_window and _picked == view
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.1, 0.09, 0.16, 0.78)
 	style.border_color = Color(0.95, 0.8, 0.35) if is_selected else Color(0.45, 0.35, 0.7, 0.8)
-	style.set_border_width_all(3 if is_selected else 1)
+	if is_picked:
+		style.border_color = Color(1.0, 0.55, 0.2)
+		style.bg_color = Color(0.3, 0.18, 0.1, 0.85)
+	elif is_cursor:
+		style.border_color = Color(0.3, 0.95, 1.0)
+	style.set_border_width_all(3 if is_selected or is_cursor or is_picked else 1)
 	style.set_corner_radius_all(6)
 	view.add_theme_stylebox_override("panel", style)
 	bar.visible = false
@@ -313,6 +401,10 @@ func _slot_input(view: Panel, event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
 	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or not click.shift_pressed:
 		return
+	_shift_move(view)
+
+
+func _shift_move(view: Panel) -> void:
 	var inv: Inventory = view.get_meta("inventory")
 	var index: int = view.get_meta("index")
 	var target: Inventory

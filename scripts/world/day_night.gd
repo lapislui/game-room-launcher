@@ -98,8 +98,11 @@ func _update() -> void:
 	var horizon := night_horizon.lerp(day_horizon, daylight).lerp(dusk_horizon, golden * 0.75)
 	sky_material.sky_top_color = top
 	sky_material.sky_horizon_color = horizon
-	sky_material.ground_horizon_color = horizon.darkened(0.2)
-	sky_material.ground_bottom_color = horizon.darkened(0.7)
+	# Below the horizon you're looking at far-off sea (high up on a hill or a
+	# paraglider), so the sky's lower half is sea-coloured, not a grey band.
+	var sea := Color(0.16, 0.36, 0.52).lerp(Color(0.03, 0.06, 0.12), 1.0 - daylight)
+	sky_material.ground_horizon_color = horizon.lerp(sea, 0.5)
+	sky_material.ground_bottom_color = sea
 	sky_material.sky_energy_multiplier = lerpf(0.25, 1.0, daylight)
 	env.fog_light_color = horizon
 	env.fog_light_energy = lerpf(0.3, 1.0, daylight)

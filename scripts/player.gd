@@ -18,12 +18,15 @@ signal menu_requested
 signal inventory_requested(container: Inventory, title: String)
 signal toast_requested(text: String)
 signal hotbar_changed
+signal sleep_requested
+signal map_requested
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
 const JUMP_VELOCITY := 4.5
 const ACCELERATION := 12.0
 const MOUSE_SENSITIVITY := 0.0025
+const STICK_LOOK_SPEED := 2.6  # radians a second at full stick
 const PUSH_STRENGTH := 0.15
 const EYE_HEIGHT := 1.6
 const BODY_HEIGHT := 1.8
@@ -41,6 +44,19 @@ const HOTBAR := 9
 const BACKPACK := 18
 const PLACE_REACH := 5.5
 const HAND_POSITION := Vector3(0.3, -0.28, -0.62)
+const CROUCH_SPEED := 2.0
+const CROUCH_HEIGHT := 1.1  # body height while crouched (fits under 1.2 m)
+const CROUCH_EYE := 0.95
+const SWIM_SPEED := 2.4
+const SWIM_SPRINT := 3.6
+const SWIM_DEPTH := 1.0  # feet this far under the surface: swimming
+const SWIM_FLOAT := 1.35  # feet this far under while floating (eyes just above the water)
+const GLIDE_SPEED := 8.0
+const GLIDE_SINK := 1.8
+const GLIDE_FAST := 12.0
+const GLIDE_FAST_SINK := 3.6
+const GLIDE_SLOW := 5.0
+const GLIDE_SLOW_SINK := 1.1
 
 ## Set by main.gd while a dialog is open: no looking, moving or interacting.
 var input_locked := false
@@ -53,6 +69,13 @@ var _saved_layer := 1
 var _saved_mask := 1
 var _solid_again_in := 0
 var flashlight_on := false
+var crouching := false
+var _crouch_toggled := false
+var swimming := false
+var gliding := false
+var _glider: Node3D
+## The sea's surface; the player swims below it (set from Island.SEA_LEVEL).
+var water_level := Island.SEA_LEVEL
 ## Slots 0-8 are the hotbar, 9-26 the backpack.
 var inventory := Inventory.new(HOTBAR + BACKPACK)
 var selected := 0
@@ -127,6 +150,7 @@ func _ready() -> void:
 	flashlight.visible = false
 	camera.add_child(flashlight)
 
+	_build_glider()
 	inventory.changed.connect(_on_inventory_changed)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -144,6 +168,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			driving.try_exit()
 		elif event.is_action_pressed("flashlight"):
 			toggle_flashlight()
+		elif event.is_action_pressed("map"):
+			map_requested.emit()
 		return
 
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
@@ -177,7 +203,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("hotbar_%d" % (i + 1)):
 			select(i)
 			return
-	if event.is_action_pressed("inventory"):
+	if event.is_action_pressed("sleep") and is_on_bed():
+		sleep_requested.emit()
+	elif event.is_action_pressed("map"):
+		map_requested.emit()
+	elif event.is_action_pressed("inventory"):
 		_open_inventory()
 	elif event.is_action_pressed("drop_item"):
 		drop_selected()
@@ -185,8 +215,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		pocket_held()
 	elif event.is_action_pressed("rotate_item") and _ghost:
 		_ghost_yaw += PI / 4.0
+	elif event.is_action_pressed("hotbar_prev"):
+		select(posmod(selected - 1, HOTBAR))
+	elif event.is_action_pressed("hotbar_next"):
+		select(posmod(selected + 1, HOTBAR))
 	elif event.is_action_pressed("flashlight"):
 		toggle_flashlight()
+	elif event.is_action_pressed("crouch_toggle"):
+		_crouch_toggled = not _crouch_toggled
 	elif event.is_action_pressed("throw") and held:
 		throw_held()
 	elif event.is_action_pressed("throw"):
@@ -331,6 +367,11 @@ func hold_point() -> Vector3:
 func sit(chair: Node) -> void:
 	if held:
 		drop_held()
+	_crouch_toggled = false
+	if crouching:
+		_set_body_height(BODY_HEIGHT)
+		crouching = false
+	head.position.y = EYE_HEIGHT
 	seated_on = chair
 	_body_shape.disabled = true
 	velocity = Vector3.ZERO
@@ -352,6 +393,7 @@ func stand_up() -> void:
 func enter_car(car: Node) -> void:
 	clear_focus()
 	driving = car
+	set_gliding(false)
 	_saved_layer = collision_layer
 	_saved_mask = collision_mask
 	collision_layer = 0
@@ -374,6 +416,10 @@ func leave_car(car: Node, exit_at: Vector3) -> void:
 	camera.current = true
 	_update_prompt()
 
+func is_on_bed() -> bool:
+	return seated_on != null and seated_on.get("style") == "bed"
+
+
 func toggle_flashlight() -> void:
 	flashlight_on = not flashlight_on
 	flashlight.visible = flashlight_on
@@ -387,6 +433,8 @@ func _physics_process(delta: float) -> void:
 		if _solid_again_in == 0:
 			collision_layer = _saved_layer
 			collision_mask = _saved_mask
+	if not driving and not input_locked:
+		_stick_look(delta)
 	if driving:
 		global_position = driving.seat_position() - Vector3(0, EYE_HEIGHT, 0)
 		velocity = Vector3.ZERO
@@ -413,16 +461,38 @@ func _physics_process(delta: float) -> void:
 
 
 func _move(delta: float) -> void:
+	_update_crouch(delta)
+	var feet := global_position.y
+	# In the sea: swim once the water's past your waist; wade out on the beach.
+	if swimming:
+		swimming = feet < water_level - SWIM_DEPTH + 0.25
+	else:
+		swimming = feet < water_level - SWIM_DEPTH
+	if swimming:
+		set_gliding(false)
+		_swim(delta)
+		return
+	if gliding:
+		_glide(delta)
+		return
+
 	if not is_on_floor():
 		velocity.y -= gravity * delta
+		if not input_locked and Input.is_action_just_pressed("jump") and velocity.y < 1.0 and can_glide():
+			set_gliding(true)
 	elif not input_locked and Input.is_action_just_pressed("jump"):
-		velocity.y = JUMP_VELOCITY
+		if crouching:
+			_crouch_toggled = false  # jump stands you up
+		else:
+			velocity.y = JUMP_VELOCITY
 
 	var input_dir := Vector2.ZERO
 	if not input_locked:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var speed := SPRINT_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	if crouching:
+		speed = CROUCH_SPEED
 	var weight := clampf(ACCELERATION * delta, 0.0, 1.0)
 	velocity.x = lerpf(velocity.x, direction.x * speed, weight)
 	velocity.z = lerpf(velocity.z, direction.z * speed, weight)
@@ -430,6 +500,174 @@ func _move(delta: float) -> void:
 	move_and_slide()
 	_push_rigid_bodies()
 	_footsteps()
+
+
+## The right stick turns your head like the mouse does.
+func _stick_look(delta: float) -> void:
+	var look := Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	if look == Vector2.ZERO:
+		return
+	look = look * look.length()  # gentle near the middle, fast at the edge
+	var speed := STICK_LOOK_SPEED * sensitivity_scale * delta
+	rotate_y(-look.x * speed)
+	head.rotate_x(look.y * speed * (1.0 if invert_y else -1.0))
+	var limit := deg_to_rad(MAX_PITCH_DEG)
+	head.rotation.x = clampf(head.rotation.x, -limit, limit)
+
+
+# ---------------------------------------------------------------- crouching
+
+func _wants_crouch() -> bool:
+	if input_locked or seated_on or swimming or gliding:
+		return false
+	return _crouch_toggled or Input.is_action_pressed("crouch")
+
+
+func _update_crouch(delta: float) -> void:
+	var want := _wants_crouch()
+	if want != crouching:
+		if want:
+			_set_body_height(CROUCH_HEIGHT)
+			crouching = true
+		elif _room_to_stand():
+			_set_body_height(BODY_HEIGHT)
+			crouching = false
+		else:
+			_crouch_toggled = true  # stay down until there's headroom
+	if seated_on == null:
+		var eye := CROUCH_EYE if crouching else EYE_HEIGHT
+		head.position.y = move_toward(head.position.y, eye, delta * 4.0)
+
+
+func _set_body_height(height: float) -> void:
+	var capsule := _body_shape.shape as CapsuleShape3D
+	capsule.height = height
+	_body_shape.position.y = height / 2.0
+
+
+## Nothing above you where your head would be if you stood up.
+func _room_to_stand() -> bool:
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = BODY_RADIUS - 0.05
+	capsule.height = BODY_HEIGHT - 0.1
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule
+	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0, BODY_HEIGHT / 2.0 + 0.05, 0))
+	query.exclude = [get_rid()]
+	if held:
+		query.exclude.append(held.get_rid())
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
+
+# ---------------------------------------------------------------- swimming
+
+func _swim(delta: float) -> void:
+	var input_dir := Vector2.ZERO
+	var rise := 0.0
+	if not input_locked:
+		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		if Input.is_action_pressed("jump"):
+			rise = 1.0
+		elif Input.is_action_pressed("crouch") or _crouch_toggled:
+			rise = -1.0
+	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	var speed := SWIM_SPRINT if Input.is_action_pressed("sprint") else SWIM_SPEED
+	var weight := clampf(4.0 * delta, 0.0, 1.0)
+	velocity.x = lerpf(velocity.x, direction.x * speed, weight)
+	velocity.z = lerpf(velocity.z, direction.z * speed, weight)
+	var float_feet := water_level - SWIM_FLOAT
+	var feet := global_position.y
+	var target_y := 0.0
+	if rise > 0.0:
+		target_y = 2.2 if feet < float_feet - 0.1 else clampf((float_feet - feet) * 3.0, -1.0, 1.0)
+	elif rise < 0.0:
+		target_y = -2.2
+	else:
+		target_y = clampf((float_feet - feet) * 2.0, -1.5, 1.5)  # bob back up to the surface
+	velocity.y = lerpf(velocity.y, target_y, weight)
+	move_and_slide()
+	_step_travel += Vector2(velocity.x, velocity.z).length() * delta
+	if _step_travel >= 1.6:
+		_step_travel = 0.0
+		Sfx.play_at(self, "drawer", -16.0, 0.45)  # a soft stroke through the water
+
+
+func is_underwater() -> bool:
+	return camera.global_position.y < water_level
+
+
+# ---------------------------------------------------------------- gliding
+
+func can_glide() -> bool:
+	return inventory.count_of("paraglider") > 0 and not swimming and driving == null and seated_on == null
+
+
+func set_gliding(on: bool) -> void:
+	if on == gliding:
+		return
+	gliding = on
+	_glider.visible = on
+	if on:
+		velocity.y = maxf(velocity.y, -2.0)
+		Sfx.play_at(self, "throw", -6.0, 0.6)
+	else:
+		head.rotation.z = 0.0
+
+
+func _glide(delta: float) -> void:
+	if not input_locked and Input.is_action_just_pressed("jump"):
+		set_gliding(false)
+		return
+	var push := 0.0
+	var side := 0.0
+	if not input_locked:
+		push = -Input.get_axis("move_back", "move_forward")  # -1 forward, +1 back
+		side = Input.get_axis("move_left", "move_right")
+	var speed := GLIDE_SPEED
+	var sink := GLIDE_SINK
+	if push < -0.3:
+		speed = GLIDE_FAST
+		sink = GLIDE_FAST_SINK
+	elif push > 0.3:
+		speed = GLIDE_SLOW
+		sink = GLIDE_SLOW_SINK
+	var forward := -global_basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	var wanted := forward * speed + global_basis.x * side * 2.5
+	var weight := clampf(1.5 * delta, 0.0, 1.0)
+	velocity.x = lerpf(velocity.x, wanted.x, weight)
+	velocity.z = lerpf(velocity.z, wanted.z, weight)
+	velocity.y = move_toward(velocity.y, -sink, gravity * delta)
+	head.rotation.z = lerpf(head.rotation.z, -side * 0.12, weight * 2.0)
+	move_and_slide()
+	if is_on_floor() or global_position.y < water_level - SWIM_DEPTH:
+		set_gliding(false)
+
+
+## The canopy over your head: you see it when you look up.
+func _build_glider() -> void:
+	_glider = Node3D.new()
+	_glider.name = "Glider"
+	_glider.position = Vector3(0, BODY_HEIGHT + 2.6, -1.4)  # up and ahead: look up to see it
+	_glider.visible = false
+	var orange := Build.material(Color(1.0, 0.48, 0.24), 0.7)
+	var yellow := Build.material(Color(1.0, 0.83, 0.3), 0.7)
+	var cells := 9
+	for k in cells:
+		var t := (k - (cells - 1) / 2.0) / ((cells - 1) / 2.0)  # -1..1 across the wing
+		var cell := Build.box_mesh(Vector3(0.95, 0.08, 1.3), orange if k % 2 == 0 else yellow,
+			Vector3(t * 3.6, -absf(t) * absf(t) * 1.1, 0), Vector3(0, 0, -t * 0.55))
+		cell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		_glider.add_child(cell)
+	var line_mat := Build.material(Color(0.12, 0.12, 0.14), 0.6)
+	for t in [-1.0, -0.5, 0.5, 1.0]:
+		var top := Vector3(t * 3.4, -absf(t) * absf(t) * 1.1, 0)
+		var bottom := Vector3(t * 0.25, -(BODY_HEIGHT + 2.6) + 1.15, 1.4)
+		var line := Build.box_mesh(Vector3(0.008, 0.008, top.distance_to(bottom)), line_mat, (top + bottom) / 2.0)
+		line.basis = Basis.looking_at(top - bottom, Vector3.FORWARD)
+		_glider.add_child(line)
+	add_child(_glider)
 
 
 ## Drop the current focus, e.g. before main.gd rebuilds the game cases.
@@ -470,7 +708,7 @@ func current_prompt() -> String:
 	if driving:
 		return driving.get_driving_hint()
 	if seated_on:
-		return "[E]  Stand up"
+		return "[E]  Stand up      [Z]  Sleep till morning" if is_on_bed() else "[E]  Stand up"
 	if held == null and not _hand_id.is_empty():
 		var tool_name := ItemDB.display_name(_hand_id).to_lower()
 		if _ghost:
@@ -727,7 +965,7 @@ func _on_inventory_changed() -> void:
 ## The selected tool or goods, shown low on the right. Objects come out for real.
 func _refresh_hand() -> void:
 	var id := selected_id()
-	if held or seated_on or driving or id == "object":
+	if held or seated_on or driving or gliding or swimming or id == "object":
 		id = ""
 	if id == _hand_id:
 		return

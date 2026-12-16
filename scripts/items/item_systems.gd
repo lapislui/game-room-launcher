@@ -21,13 +21,15 @@ func _process(delta: float) -> void:
 	tick(TICK)
 
 
-## One step of `seconds` real time (tests call this directly).
-func tick(seconds: float) -> void:
+## One step of `seconds` real time (tests call this directly). game_hours
+## overrides the hours that pass for crops and barrels (sleeping).
+func tick(seconds: float, game_hours := -1.0) -> void:
 	if root == null:
 		return
-	var game_hours := 0.0
-	if day_night and not day_night.paused:
-		game_hours = seconds * 24.0 / (DayNight.DAY_MINUTES * 60.0)
+	if game_hours < 0.0:
+		game_hours = 0.0
+		if day_night and not day_night.paused:
+			game_hours = seconds * 24.0 / (DayNight.DAY_MINUTES * 60.0)
 	var daylight := day_night.daylight if day_night else 1.0
 	var night := day_night.is_night if day_night else false
 	var batteries: Array[Node] = []

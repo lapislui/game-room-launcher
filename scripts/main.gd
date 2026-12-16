@@ -39,6 +39,12 @@ var placed_root: Node3D  # things put down from the inventory
 var drops_root: Node3D  # goods dropped on the ground
 var item_systems: ItemSystems
 var inventory_ui: InventoryUI
+var map_hud: MapHUD
+var _fade: ColorRect  # black, for falling asleep
+var _underwater: ColorRect
+var sleeping := false
+const WAKE_HOUR := 7.0
+const SLEEP_FROM := 18.0
 ## 0 = inside the house, 1 = outside (eased as you walk through a door).
 var _outdoors := 0.0
 var _indoor_ambient := 0.2
@@ -54,6 +60,7 @@ var _lights_on := {MAIN_LIGHTS: true, BEDROOM_LIGHTS: true}
 
 var _games_root: Node3D
 var _prompt_label: Label
+var _raw_prompt := ""
 var _toast_label: Label
 var _toast_tween: Tween
 var _hint_label: Label
@@ -171,6 +178,18 @@ func _setup_input_map() -> void:
 		"drop_item": [KEY_Q],
 		"pocket": [KEY_G],
 		"rotate_item": [KEY_R],
+		"crouch": [KEY_CTRL],
+		"crouch_toggle": [KEY_C],
+		"map": [KEY_M],
+		"sleep": [KEY_Z],
+		"hotbar_prev": [],
+		"hotbar_next": [],
+		"look_left": [],
+		"look_right": [],
+		"look_up": [],
+		"look_down": [],
+		"car_throttle": [],
+		"car_brake": [],
 	}
 	for i in 9:
 		keys["hotbar_%d" % (i + 1)] = [KEY_1 + i]
@@ -185,12 +204,90 @@ func _setup_input_map() -> void:
 
 	var mouse := {"throw": MOUSE_BUTTON_LEFT, "use_held": MOUSE_BUTTON_RIGHT}
 	for action: String in mouse:
-		if InputMap.has_action(action):
+		if InputMap.has_action(action) and not InputMap.action_get_events(action).is_empty():
 			continue
-		InputMap.add_action(action)
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
 		var event := InputEventMouseButton.new()
 		event.button_index = mouse[action]
 		InputMap.action_add_event(action, event)
+	_add_pad_bindings()
+
+
+## Controller buttons, in SDL's standard layout (Xbox names; a PlayStation pad's
+## Cross is A, Circle B, Square X, Triangle Y). Generic USB pads map the same.
+func _add_pad_bindings() -> void:
+	var buttons := {
+		"jump": [JOY_BUTTON_A],
+		"crouch_toggle": [JOY_BUTTON_B],
+		"interact": [JOY_BUTTON_X],
+		"inventory": [JOY_BUTTON_Y],
+		"sleep": [JOY_BUTTON_Y],
+		"car_camera": [JOY_BUTTON_Y],
+		"sprint": [JOY_BUTTON_LEFT_STICK],
+		"hotbar_prev": [JOY_BUTTON_LEFT_SHOULDER],
+		"hotbar_next": [JOY_BUTTON_RIGHT_SHOULDER],
+		"car_headlights": [JOY_BUTTON_LEFT_SHOULDER],
+		"car_radio": [JOY_BUTTON_RIGHT_SHOULDER],
+		"flashlight": [JOY_BUTTON_DPAD_UP],
+		"drop_item": [JOY_BUTTON_DPAD_DOWN],
+		"pocket": [JOY_BUTTON_DPAD_LEFT],
+		"rotate_item": [JOY_BUTTON_DPAD_RIGHT],
+		"menu": [JOY_BUTTON_START],
+		"map": [JOY_BUTTON_BACK],
+	}
+	var axes := {
+		"move_left": [JOY_AXIS_LEFT_X, -1.0], "move_right": [JOY_AXIS_LEFT_X, 1.0],
+		"move_forward": [JOY_AXIS_LEFT_Y, -1.0], "move_back": [JOY_AXIS_LEFT_Y, 1.0],
+		"look_left": [JOY_AXIS_RIGHT_X, -1.0], "look_right": [JOY_AXIS_RIGHT_X, 1.0],
+		"look_up": [JOY_AXIS_RIGHT_Y, -1.0], "look_down": [JOY_AXIS_RIGHT_Y, 1.0],
+		"throw": [JOY_AXIS_TRIGGER_RIGHT, 1.0], "use_held": [JOY_AXIS_TRIGGER_LEFT, 1.0],
+		"car_throttle": [JOY_AXIS_TRIGGER_RIGHT, 1.0], "car_brake": [JOY_AXIS_TRIGGER_LEFT, 1.0],
+	}
+	for action: String in buttons:
+		if _has_pad_event(action):
+			continue
+		for button: JoyButton in buttons[action]:
+			var event := InputEventJoypadButton.new()
+			event.button_index = button
+			event.device = -1  # any controller
+			InputMap.action_add_event(action, event)
+	for action: String in axes:
+		if _has_pad_event(action):
+			continue
+		var motion := InputEventJoypadMotion.new()
+		motion.axis = axes[action][0]
+		motion.axis_value = axes[action][1]
+		motion.device = -1
+		InputMap.action_add_event(action, motion)
+		InputMap.action_set_deadzone(action, 0.25 if action.begins_with("move") or action.begins_with("look") else 0.4)
+
+
+func _has_pad_event(action: String) -> bool:
+	for event in InputMap.action_get_events(action):
+		if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+			return true
+	return false
+
+
+## Whichever was used last, keyboard and mouse or a controller, sets the
+## button names in prompts and the controls bar.
+func _input(event: InputEvent) -> void:
+	var wanted := Glyphs.style
+	if event is InputEventJoypadButton:
+		wanted = Glyphs.style_for(Input.get_joy_name(event.device))
+	elif event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) > 0.4:
+		wanted = Glyphs.style_for(Input.get_joy_name(event.device))
+	elif event is InputEventKey or event is InputEventMouseButton:
+		wanted = Glyphs.KEYBOARD
+	if wanted != Glyphs.style:
+		set_input_style(wanted)
+
+
+func set_input_style(style: String) -> void:
+	Glyphs.style = style
+	_prompt_label.text = Glyphs.translate(_raw_prompt)
+	_hint_label.text = Glyphs.drive_hint(DRIVE_HINT) if player.driving else Glyphs.walk_hint(WALK_HINT)
 
 
 # ---------------------------------------------------------------- rooms
@@ -274,8 +371,8 @@ func _build_world(bedroom_center: Vector3) -> void:
 	var house := HouseExterior.new(bedroom_center.x + Bedroom.WINDOW_LEFT, bedroom_center.x + Bedroom.WINDOW_RIGHT)
 	world.build(house)
 	car = house.car
-	car.entered.connect(func(_p: Node) -> void: _hint_label.text = DRIVE_HINT)
-	car.exited.connect(func(_p: Node) -> void: _hint_label.text = WALK_HINT)
+	car.entered.connect(func(_p: Node) -> void: _hint_label.text = Glyphs.drive_hint(DRIVE_HINT))
+	car.exited.connect(func(_p: Node) -> void: _hint_label.text = Glyphs.walk_hint(WALK_HINT))
 	nature = Nature.new()
 	world.add_child(nature)
 	nature.build(world.island)
@@ -313,7 +410,7 @@ func _build_items(_house: HouseExterior) -> void:
 	crate.title = "Starter crate"
 	for item: Array in [["planter", 2], ["seeds_tomato", 6], ["seeds_lettuce", 6], ["seeds_sunflower", 4],
 			["watering_can", 1, {"water": WateringCan.CAPACITY}], ["solar_panel", 2], ["battery", 1],
-			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1]]:
+			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1], ["paraglider", 1]]:
 		crate.contents.add(item[0], item[1], item[2] if item.size() > 2 else {})
 	placed_root.add_child(crate)
 	var g := HouseExterior.GARAGE
@@ -380,7 +477,9 @@ func _spawn_player() -> void:
 	player.position = PLAYER_SPAWN
 	add_child(player)
 	player.focus_changed.connect(_on_player_focus_changed)
-	player.prompt_changed.connect(func(text: String) -> void: _prompt_label.text = text)
+	player.prompt_changed.connect(func(text: String) -> void:
+		_raw_prompt = text
+		_prompt_label.text = Glyphs.translate(text))
 	player.interacted.connect(_on_player_interacted)
 	player.remove_requested.connect(_on_player_remove_requested)
 	player.menu_requested.connect(_open_menu)
@@ -388,6 +487,8 @@ func _spawn_player() -> void:
 	player.drops_root = drops_root
 	player.layer_for = layer_for
 	player.toast_requested.connect(show_toast)
+	player.sleep_requested.connect(sleep_till_morning)
+	player.map_requested.connect(toggle_map)
 
 
 # ---------------------------------------------------------------- game shelves
@@ -530,7 +631,15 @@ func _build_hud() -> void:
 	var hint := Label.new()
 	_hint_label = hint
 	hint.text = WALK_HINT
-	hint.position = Vector2(16, 12)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	hint.offset_left = 16
+	hint.offset_right = 470
+	hint.offset_top = -130
+	hint.offset_bottom = -12
+	hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size", 13)
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint.modulate = Color(1, 1, 1, 0.85)
 	hint.add_theme_constant_override("outline_size", 5)
 	hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
@@ -553,10 +662,39 @@ func _build_hud() -> void:
 	bottom.offset_top = -190.0
 	bottom.offset_bottom = -88.0
 
+	_underwater = ColorRect.new()
+	_underwater.name = "Underwater"
+	_underwater.color = Color(0.05, 0.3, 0.45, 0.55)
+	_underwater.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_underwater.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_underwater.visible = false
+	hud.add_child(_underwater)
+	hud.move_child(_underwater, 0)
+
+	map_hud = MapHUD.new()
+	hud.add_child(map_hud)
+	var gr := GameRoom.SIZE
+	var bed_c := bedroom.center
+	var g := HouseExterior.GARAGE
+	var structures: Array[Rect2] = [Rect2(-gr.x / 2.0, -gr.z / 2.0, gr.x, gr.z),
+		Rect2(bed_c.x - Bedroom.SIZE.x / 2.0, bed_c.z - Bedroom.SIZE.z / 2.0, Bedroom.SIZE.x, Bedroom.SIZE.z), g, Town.STATION]
+	for spec: Array in Town.BUILDINGS:
+		var centre: Vector2 = spec[1]
+		var size: Vector3 = spec[2]
+		structures.append(Rect2(centre.x - size.x / 2.0, centre.y - size.z / 2.0, size.x, size.z))
+	map_hud.setup(player, world.island, structures, map_markers)
+
 	inventory_ui = InventoryUI.new()
 	hud.add_child(inventory_ui)
 	inventory_ui.setup(player)
 	player.inventory_requested.connect(inventory_ui.open)
+
+	_fade = ColorRect.new()
+	_fade.name = "Fade"
+	_fade.color = Color(0, 0, 0, 0)
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(_fade)
 
 
 func _make_hud_label(font_size: int) -> Label:
@@ -729,6 +867,7 @@ func _open_menu() -> void:
 	_menu_controls["graphics"].select(LauncherSettings.GRAPHICS_MODES.find(settings.graphics))
 	_menu.get_meta("root").visible = true
 	_lock_input()
+	_menu_controls["sensitivity"].grab_focus()  # so a controller's d-pad can move through the menu
 
 
 func _close_menu() -> void:
@@ -834,9 +973,78 @@ func _notification(what: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_menu_open() and event.is_action_pressed("menu"):
+	if is_menu_open() and (event.is_action_pressed("menu") or (event.is_action_pressed("ui_cancel") and event is InputEventJoypadButton)):
 		_close_menu()
 		get_viewport().set_input_as_handled()
+	elif map_hud and map_hud.is_full_map_open() and (event.is_action_pressed("map") or event.is_action_pressed("menu")
+			or (event.is_action_pressed("ui_cancel") and event is InputEventJoypadButton)):
+		toggle_map()
+		get_viewport().set_input_as_handled()
+
+
+# ---------------------------------------------------------------- map
+
+## The places on the compass, minimap and full map.
+func map_markers() -> Array:
+	var markers := [
+		["Home", Vector3(HouseExterior.FRONT_DOOR_X, 0.0, GameRoom.SIZE.z / 2.0 + 1.0), Color(0.55, 0.85, 1.0)],
+		["Town", Vector3(120.0, 0.0, Town.ROAD_Z), Color(1.0, 0.6, 0.85)],
+		["Fuel", Vector3(Town.STATION.get_center().x, 0.0, Town.STATION.get_center().y), Color(1.0, 0.4, 0.35)],
+		["Market", Vector3(SupplyStall.STALLS[1][1], 0.0, Town.ROAD_Z - 5.0), Color(0.55, 1.0, 0.5)],
+	]
+	if car and player.driving != car:
+		markers.append(["Car", car.global_position, Color(0.75, 0.45, 1.0)])
+	return markers
+
+
+func toggle_map() -> void:
+	if map_hud == null or is_menu_open() or inventory_ui.is_open() or sleeping:
+		return
+	var open := not map_hud.is_full_map_open()
+	map_hud.set_full_map(open)
+	player.input_locked = open
+
+
+# ---------------------------------------------------------------- sleeping
+
+## On the bed from 6 pm: fade out, let the night pass (crops grow, panels and
+## barrels do their thing), save, and wake at 7:00.
+func sleep_till_morning() -> void:
+	if sleeping or day_night == null:
+		return
+	var hour := day_night.hour
+	if hour >= WAKE_HOUR and hour < SLEEP_FROM:
+		show_toast("You're not tired yet. The bed's for after 6 pm.")
+		return
+	sleeping = true
+	player.input_locked = true
+	var fade_out := create_tween()
+	fade_out.tween_property(_fade, "color:a", 1.0, 1.0)
+	await fade_out.finished
+	var hours := pass_time(fposmod(WAKE_HOUR - hour, 24.0))
+	save_now()
+	await get_tree().create_timer(0.6).timeout
+	var fade_in := create_tween()
+	fade_in.tween_property(_fade, "color:a", 0.0, 1.2)
+	await fade_in.finished
+	player.input_locked = false
+	sleeping = false
+	show_toast("Good morning. You slept %d hours." % roundi(hours))
+
+
+## Moves the clock on, running everything placed outside for those hours.
+func pass_time(hours: float) -> float:
+	var start := day_night.hour
+	var step := 0.25
+	var done := 0.0
+	while done < hours - 0.0001:
+		var chunk := minf(step, hours - done)
+		done += chunk
+		day_night.set_hour(start + done)
+		var real_seconds := chunk * DayNight.DAY_MINUTES * 60.0 / 24.0
+		item_systems.tick(real_seconds, chunk)
+	world.set_night(day_night.is_night)
+	return hours
 
 
 # ---------------------------------------------------------------- dialogs
@@ -1074,6 +1282,8 @@ func _close_game(exe: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if _underwater:
+		_underwater.visible = not player.driving and player.is_underwater()
 	_autosave_timer -= delta
 	if _autosave_timer <= 0.0:
 		save_now()

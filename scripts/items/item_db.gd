@@ -27,6 +27,7 @@ const ITEMS := {
 	"watering_can": {"name": "Watering can", "kind": "tool", "stack": 1, "desc": "LMB on a planter to water it; on a rain barrel or the garden tap to fill it."},
 	# Road trip
 	"repair_kit": {"name": "Repair kit", "kind": "tool", "stack": 8, "desc": "LMB on the car to fix 50% of its damage."},
+	"paraglider": {"name": "Paraglider", "kind": "tool", "stack": 1, "desc": "Jump in mid-air to open it (it only has to be in your backpack). W dives faster, S slows you down, jump again to let go."},
 	"lantern": {"name": "Camping lantern", "kind": "tool", "stack": 1, "desc": "Lights up around you while it's in your hand."},
 }
 
@@ -100,6 +101,10 @@ static func model(id: String) -> Node3D:
 		"repair_kit":
 			root.add_child(Build.box_mesh(Vector3(0.28, 0.16, 0.12), Build.material(Color(0.83, 0.23, 0.23), 0.5), Vector3(0, 0.08, 0)))
 			root.add_child(Build.box_mesh(Vector3(0.1, 0.03, 0.03), Build.material(Color(0.1, 0.1, 0.1), 0.5), Vector3(0, 0.18, 0)))
+		"paraglider":
+			root.add_child(Build.box_mesh(Vector3(0.22, 0.26, 0.12), Build.material(Color(1.0, 0.48, 0.24), 0.8), Vector3(0, 0.13, 0)))
+			root.add_child(Build.box_mesh(Vector3(0.23, 0.05, 0.13), Build.material(Color(1.0, 0.83, 0.3), 0.8), Vector3(0, 0.18, 0)))
+			root.add_child(Build.box_mesh(Vector3(0.18, 0.04, 0.02), Build.material(Color(0.23, 0.37, 0.85), 0.6), Vector3(0, 0.08, 0.065)))
 		"lantern":
 			root.add_child(Build.box_mesh(Vector3(0.12, 0.03, 0.12), Build.material(Color(0.2, 0.2, 0.22), 0.5), Vector3(0, 0.015, 0)))
 			root.add_child(Build.cylinder_mesh(0.045, 0.14, Build.glow_material(Color(1.0, 0.82, 0.45), 2.5), Vector3(0, 0.1, 0)))

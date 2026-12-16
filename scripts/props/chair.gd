@@ -103,7 +103,7 @@ func _ready() -> void:
 func get_prompt() -> String:
 	match style:
 		BED:
-			return "[E]  Sit on the bed"
+			return "[E]  Sit on the bed (sleep from 6 pm)"
 		BEANBAG:
 			return "[E]  Flop into the bean bag"
 		SOFA:

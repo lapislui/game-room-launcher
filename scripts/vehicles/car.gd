@@ -89,7 +89,8 @@ func _physics_process(delta: float) -> void:
 	var brake_in := 0.0
 	var handbrake := false
 	if driver and not driver.input_locked:
-		var drive := Input.get_axis("move_back", "move_forward")
+		var drive := clampf(Input.get_axis("move_back", "move_forward")
+			+ Input.get_action_strength("car_throttle") - Input.get_action_strength("car_brake"), -1.0, 1.0)
 		steer_in = Input.get_axis("move_right", "move_left")  # A turns left (+ steering is a left turn)
 		handbrake = Input.is_action_pressed("jump")
 		if drive > 0.0:
@@ -143,6 +144,13 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if driver == null:
 		return
+	if not chase_camera and not driver.input_locked:  # the right stick looks round the cabin
+		var look := Input.get_vector("look_left", "look_right", "look_up", "look_down")
+		if look != Vector2.ZERO:
+			var turn := 2.2 * float(driver.get("sensitivity_scale")) * delta
+			_cockpit_yaw = clampf(_cockpit_yaw - look.x * turn, -1.8, 1.8)
+			_cockpit_pitch = clampf(_cockpit_pitch - look.y * turn, -1.0, 0.7)
+			cockpit_camera.rotation = Vector3(_cockpit_pitch, PI + _cockpit_yaw, 0)
 	if chase_camera:
 		var behind := global_transform * Vector3(0, 2.1, -6.2)
 		follow_camera.global_position = follow_camera.global_position.lerp(behind, clampf(delta * 6.0, 0.0, 1.0))
