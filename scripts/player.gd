@@ -132,11 +132,8 @@ var _held_slot := -1  # the hotbar slot the object in your hands came out of
 var _hand_model: Node3D
 var _hand_id := ""
 var _lantern: OmniLight3D
-var _ghost: Node3D
-var _ghost_id := ""
-var _ghost_ok := false
-var _ghost_at := Vector3.ZERO
-var _ghost_yaw := 0.0
+## Places things and builds (set by main): see BuildMode.
+var builder: Node
 var sensitivity_scale := 1.0  # from the settings menu
 var invert_y := false
 
@@ -275,8 +272,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		drop_selected()
 	elif event.is_action_pressed("pocket"):
 		pocket_held()
-	elif event.is_action_pressed("rotate_item") and _ghost:
-		_ghost_yaw += PI / 4.0
+	elif event.is_action_pressed("rotate_item") and builder and not builder.current_id().is_empty():
+		builder.turn()
+	elif event.is_action_pressed("build_mode") and builder:
+		builder.toggle()
 	elif event.is_action_pressed("hotbar_prev"):
 		select(posmod(selected - 1, HOTBAR))
 	elif event.is_action_pressed("hotbar_next"):
@@ -1140,10 +1139,15 @@ func current_prompt() -> String:
 		return driving.get_driving_hint()
 	if seated_on:
 		return "[E]  Stand up      [Z]  Sleep till morning" if is_on_bed() else "[E]  Stand up"
+	if builder and builder.active:
+		var line: String = builder.prompt()
+		if focused is Placeable:
+			line += "      [Hold E]  Pick up" if not str(focused.item_id).begins_with("s_") else "      [Hold E]  Take down"
+		return line
 	if held == null and not _hand_id.is_empty():
 		var tool_name := ItemDB.display_name(_hand_id).to_lower()
-		if _ghost:
-			return ("[LMB]  Place %s      [R]  Rotate" % tool_name) if _ghost_ok else "No room to put the %s here" % tool_name
+		if builder and not builder.current_id().is_empty():
+			return builder.prompt()
 		if focused and focused.has_method("accepts_tool") and focused.accepts_tool(_hand_id):
 			return "%s      [LMB]  Use %s" % [focused.get_prompt(), tool_name]
 		if focused:
@@ -1356,8 +1360,8 @@ func use_equipped() -> void:
 		return
 	match ItemDB.kind(id):
 		"place":
-			if _ghost and _ghost_ok:
-				_place_selected()
+			if builder:
+				builder.place()
 		"tool":
 			if id == "fishing_rod":
 				fishing_requested.emit()
@@ -1407,10 +1411,13 @@ func pick_up_placed(placed: Placeable) -> void:
 	if not blocker.is_empty():
 		toast(blocker)
 		return
-	if not inventory.has_room_for(placed.item_id):
+	if placed.item_id.begins_with("s_"):
+		BuildMode.refund(self, placed.item_id)  # building pieces give their materials back
+	elif not inventory.has_room_for(placed.item_id):
 		toast("Backpack full.")
 		return
-	inventory.add(placed.item_id, 1, {}, selected)
+	else:
+		inventory.add(placed.item_id, 1, {}, selected)
 	Sfx.play_at(placed, "pickup", -4.0)
 	placed.queue_free()
 	clear_focus()
@@ -1444,7 +1451,7 @@ func _on_inventory_changed() -> void:
 ## The selected tool or goods, shown low on the right. Objects come out for real.
 func _refresh_hand() -> void:
 	var id := selected_id()
-	if held or seated_on or driving or gliding or swimming or third_person or id == "object":
+	if held or seated_on or driving or gliding or swimming or third_person or id == "object" or (builder and builder.active):
 		id = ""
 	if id == _hand_id:
 		return
@@ -1482,90 +1489,7 @@ func is_lantern_lit() -> bool:
 # ---------------------------------------------------------------- placing
 
 func _update_ghost() -> void:
-	_refresh_hand()
-	var id := selected_id()
-	var placing := held == null and seated_on == null and driving == null and ItemDB.kind(id) == "place" and id != "object"
-	if not placing:
-		if _ghost:
-			_ghost.queue_free()
-			_ghost = null
-			_ghost_id = ""
-		return
-	if id != _ghost_id:
-		if _ghost:
-			_ghost.queue_free()
-		_ghost = _make_ghost(id)
-		_ghost_id = id
-		get_parent().add_child(_ghost)
-	var space := get_world_3d().direct_space_state
-	var from := camera.global_position
-	var query := PhysicsRayQueryParameters3D.create(from, from - camera.global_basis.z * PLACE_REACH)
-	query.exclude = [get_rid()]
-	var hit := space.intersect_ray(query)
-	if hit.is_empty() or (hit["normal"] as Vector3).y < 0.7:
-		_ghost.visible = false
-		_ghost_ok = false
-		return
-	_ghost.visible = true
-	_ghost_at = hit["position"]
-	var yaw := rotation.y + PI + _ghost_yaw
-	_ghost.global_position = _ghost_at
-	_ghost.rotation = Vector3(0, yaw, 0)
-	_ghost_ok = _room_for(id, _ghost_at, yaw)
-	var mat: StandardMaterial3D = _ghost.get_meta("material")
-	mat.albedo_color = Color(0.4, 1.0, 0.55, 0.4) if _ghost_ok else Color(1.0, 0.35, 0.3, 0.4)
-
-
-func _make_ghost(id: String) -> Node3D:
-	var ghost := Node3D.new()
-	ghost.name = "PlacementGhost"
-	var look := Placeable.create(id)
-	for child in look.get_children():
-		look.remove_child(child)
-		if child is CollisionShape3D:
-			child.free()
-		else:
-			ghost.add_child(child)
-	look.free()
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.4, 1.0, 0.55, 0.4)
-	ghost.set_meta("material", mat)
-	for mesh: GeometryInstance3D in ghost.find_children("*", "GeometryInstance3D", true, false):
-		mesh.material_override = mat
-		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for light: Light3D in ghost.find_children("*", "Light3D", true, false):
-		light.visible = false
-	Placeable.apply_layer(ghost, 1 | 2 | DayNight.OUTSIDE)
-	return ghost
-
-
-## Nothing solid where the thing would stand (the floor it stands on aside).
-func _room_for(id: String, at: Vector3, yaw: float) -> bool:
-	var size: Vector3 = Placeable.footprint_of(id)
-	var box := BoxShape3D.new()
-	box.size = size - Vector3(0.04, 0.04, 0.04)
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = box
-	query.transform = Transform3D(Basis(Vector3.UP, yaw), at + Vector3(0, size.y / 2.0 + 0.05, 0))
-	query.exclude = [get_rid()]
-	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
-
-
-func _place_selected() -> void:
-	var id := selected_id()
-	var placed := Placeable.create(id)
-	if placed == null:
-		return
-	var root: Node = placed_root if placed_root else get_parent()
-	root.add_child(placed)
-	placed.global_position = _ghost_at
-	placed.rotation.y = _ghost.rotation.y
-	if layer_for.is_valid():
-		Placeable.apply_layer(placed, layer_for.call(_ghost_at))
-	consume_selected(1)
-	Sfx.play_at(placed, "thud", -6.0, 0.9)
+	_refresh_hand()  # placing itself (the ghost and the grid) is BuildMode's job
 
 
 ## Before the backpack window opens: an object out of a slot goes back in.

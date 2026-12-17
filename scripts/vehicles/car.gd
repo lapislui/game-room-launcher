@@ -471,6 +471,12 @@ func _build_body() -> void:
 	# wheel mounts, so the suspension rays never hit the car itself.
 	add_child(Build.box_shape(Vector3(WIDTH, 0.42, LENGTH - 0.25), Vector3(0, 0.21, 0)))
 	add_child(Build.box_shape(Vector3(WIDTH - 0.3, 0.5, 1.9), Vector3(0, 0.5, -0.45)))
+	# A roof rack: things put on it in build mode ride along.
+	var rack := Build.material(Color(0.1, 0.1, 0.11), 0.4, 0.7)
+	for x in [-0.68, 0.68]:
+		add_child(Build.box_mesh(Vector3(0.04, 0.04, 1.7), rack, Vector3(x, 0.77, -0.45)))
+	for z in [-1.2, -0.45, 0.3]:
+		add_child(Build.box_mesh(Vector3(1.4, 0.03, 0.04), rack, Vector3(0, 0.77, z)))
 
 
 func _build_wheels() -> void:

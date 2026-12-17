@@ -37,6 +37,7 @@ func _run() -> void:
 	_main.settings_path = TEST_SETTINGS
 	_main.save_path = TEST_SAVE
 	_main.planner_path = TEST_PLANNER
+	_main.show_main_menu = false
 	if FileAccess.file_exists(TEST_PLANNER):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_PLANNER))
 	_main.load_save_on_start = false
@@ -75,6 +76,7 @@ func _run() -> void:
 	await _check_dream_tidy()
 	await _check_more_moves()
 	await _check_life()
+	await _check_building()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -1233,7 +1235,7 @@ func _check_inventory() -> void:
 	Inventory.move(inv, _slot_of(inv, "planter"), inv, 0)
 	_player.select(0)
 	await _frames(20)
-	if _player._ghost == null or not _player._ghost_ok:
+	if main.build_mode.ghost == null or not main.build_mode.valid:
 		_fail("Holding a planter and looking at the lawn should show a green placing ghost")
 		return
 	if not _player.current_prompt().contains("Place planter box"):
@@ -2245,7 +2247,10 @@ func _check_life() -> void:
 	if messenger == null:
 		_fail("Someone from town should come and tell you")
 	else:
-		await _seconds(4.0)
+		for k in 30:  # they hurry over at about 3 m/s
+			await _seconds(0.5)
+			if messenger._bubble.text.contains("Call mum"):
+				break
 		if messenger.global_position.distance_to(_player.global_position) > Townsperson.TALK_RANGE + 0.5 or not messenger._bubble.text.contains("Call mum"):
 			_fail("The messenger should walk up and say it (%.1f m away, '%s')" % [messenger.global_position.distance_to(_player.global_position), messenger._bubble.text])
 	fake_now["minute"] = 5
@@ -2278,6 +2283,216 @@ func _check_life() -> void:
 	_player.velocity = Vector3.ZERO
 	main.day_night.set_hour(17.0)
 	await _frames(5)
+
+
+## Build mode: things snap to the grid on the ground, onto walls and onto the
+## car's roof rack (riding along); building pieces snap to the 2 m grid, cost
+## materials and give them back; then the title screen and the pause screen.
+func _check_building() -> void:
+	var main: Node = _main
+	_player.stand_up()
+	_player.input_locked = false
+	var isl: Island = main.world.island
+	var inv: Inventory = _player.inventory
+	var bm: BuildMode = main.build_mode
+	inv.clear()
+	inv.add("potted_plant", 2)
+	inv.add("wall_lamp", 1)
+	inv.add("poster", 1)
+	inv.add("planks", 30)
+	inv.add("glass", 6)
+	_player.select(0)
+
+	# Place tab: a potted plant on the lawn, on the 0.25 m grid.
+	var spot := Vector3(-8.3, 0.0, 12.1)
+	_player.global_position = Vector3(spot.x, isl.height_at(spot.x, spot.z) + 0.05, spot.z)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0
+	_player.head.rotation.x = -0.9
+	bm.set_active(true)
+	bm.tab = "place"
+	bm.index = bm.entries().find("potted_plant")
+	await _frames(10)
+	if not bm.active or not main.build_bar.visible or main.inventory_ui.get_node("Hotbar").visible:
+		_fail("B should open build mode, its bar in place of the hotbar")
+	if bm.current_id() != "potted_plant" or bm.ghost == null or not bm.valid or not bm.grid.visible:
+		_fail("Build mode should preview the plant with a grid (%s, valid %s: %s)" % [bm.current_id(), bm.valid, bm.reason])
+	var t := bm.target.origin
+	if absf(fmod(absf(t.x), 0.25)) > 0.001 and absf(fmod(absf(t.x), 0.25) - 0.25) > 0.001:
+		_fail("Things should snap to the 0.25 m grid (x %.3f)" % t.x)
+	var plant: Node = bm.place()
+	if plant == null or inv.count_of("potted_plant") != 1:
+		_fail("LMB should place the plant from your backpack")
+	await _frames(3)
+	bm.turn()
+	await _frames(3)
+	var turned := bm.target.basis.get_euler().y
+	if absf(angle_difference(turned, plant.global_rotation.y)) < 0.5:
+		_fail("R should turn the next one a quarter turn")
+
+	# A lamp on the garage's outside wall.
+	var g := HouseExterior.GARAGE
+	var wall_x := g.end.x
+	_player.global_position = Vector3(wall_x + 2.0, 0.05, g.get_center().y - 0.3)
+	_player.rotation.y = -PI / 2.0 + PI  # facing -X, the wall
+	_player.rotation.y = PI / 2.0
+	_player.head.rotation.x = 0.0
+	bm.index = bm.entries().find("wall_lamp")
+	await _frames(10)
+	if bm.current_id() != "wall_lamp" or not bm.valid:
+		_fail("A wall lamp should go on the garage wall (%s)" % bm.reason)
+	var lamp: Node = bm.place()
+	if lamp == null or absf(lamp.global_position.x - wall_x) > 0.05 or absf(angle_difference(lamp.global_rotation.y, PI / 2.0)) > 0.05:
+		_fail("The lamp should sit flat on the wall, facing out (%s)" % (lamp.global_transform if lamp else "none"))
+	# Posters don't go on the floor.
+	bm.index = bm.entries().find("poster")
+	_player.head.rotation.x = -1.0
+	await _frames(10)
+	if bm.valid or not bm.reason.contains("wall"):
+		_fail("A poster on the ground should be refused ('%s')" % bm.reason)
+
+	# The car's roof rack: things ride along.
+	var car: Car = main.car
+	car.global_position = Vector3(5.0, isl.height_at(5.0, 14.0) + 0.6, 14.0)
+	car.rotation = Vector3.ZERO
+	car.linear_velocity = Vector3.ZERO
+	await _seconds(1.0)
+	inv.add("potted_plant", 1)
+	bm.index = bm.entries().find("potted_plant")
+	var roof := car.global_transform * Vector3(0, 0.77, -0.45)
+	_player.global_position = Vector3(roof.x + 2.6, isl.height_at(roof.x + 2.6, roof.z) + 0.05, roof.z)
+	_player.rotation.y = PI / 2.0  # facing -X, the car
+	await _frames(3)
+	var drop: float = _player.head.global_position.y - roof.y
+	_player.head.rotation.x = -atan2(drop, 2.6)
+	await _frames(10)
+	var rack_ok := bm.valid and bm.target_parent == car
+	var on_car: Node = bm.place() if rack_ok else null
+	if on_car == null or on_car.get_parent() != car:
+		_fail("Things put on the car's roof should go on its rack (%s, parent %s)" % [bm.reason, bm.target_parent])
+	else:
+		var offset: Vector3 = car.to_local(on_car.global_position)
+		car.global_position += Vector3(6.0, 0.5, 0)
+		await _seconds(1.0)
+		if car.to_local(on_car.global_position).distance_to(offset) > 0.01:
+			_fail("A plant on the rack should ride along with the car")
+
+	# Build tab: a floor, a wall on its edge, a duplicate refused, take-down refunds.
+	bm.tab = "build"
+	bm.material_kind = "wood"
+	var site := Vector2(-11.0, 15.0)
+	_player.global_position = Vector3(site.x, isl.height_at(site.x, site.y) + 0.05, site.y + 2.5)
+	_player.rotation.y = 0.0
+	_player.head.rotation.x = -0.75
+	bm.index = Structure.SHAPES.find("floor")
+	await _frames(10)
+	if bm.current_id() != "s_floor_wood" or not bm.valid:
+		_fail("Should be able to build a wooden floor (%s)" % bm.reason)
+	var floor_spot := bm.target.origin
+	if absf(fposmod(floor_spot.x, 2.0) - 1.0) > 0.001 or absf(fposmod(floor_spot.z, 2.0) - 1.0) > 0.001:
+		_fail("Floors should sit in 2 m cells (%s)" % floor_spot)
+	var planks_before := inv.count_of("planks")
+	var floor_piece: Node = bm.place()
+	if floor_piece == null or inv.count_of("planks") != planks_before - 4:
+		_fail("A floor should cost 4 planks")
+	await _frames(5)
+	if bm.valid or not bm.reason.contains("already"):
+		_fail("Building the same floor twice should be refused ('%s')" % bm.reason)
+	bm.index = Structure.SHAPES.find("wall")
+	await _frames(10)
+	if not bm.valid:
+		_fail("A wall should fit on the floor's edge (%s)" % bm.reason)
+	else:
+		var wall_spot := bm.target.origin
+		var on_edge := absf(fposmod(wall_spot.x, 2.0)) < 0.001 or absf(fposmod(wall_spot.z, 2.0)) < 0.001
+		if not on_edge or wall_spot.y < floor_spot.y + Structure.FLOOR_THICK - 0.06:
+			_fail("Walls should stand on cell edges, on top of the floor (%s vs floor %s)" % [wall_spot, floor_spot])
+		bm.place()
+	bm.index = Structure.SHAPES.find("window")
+	await _frames(5)
+	var glass_before := inv.count_of("glass")
+	if bm.valid and bm.place() and inv.count_of("glass") != glass_before - 2:
+		_fail("A window should use 2 glass")
+	inv.clear()
+	await _frames(5)
+	bm.index = Structure.SHAPES.find("floor")
+	await _frames(5)
+	if bm.valid or not bm.reason.contains("materials"):
+		_fail("Without planks you shouldn't be able to build ('%s')" % bm.reason)
+	_player.pick_up_placed(floor_piece)
+	await _frames(2)
+	if inv.count_of("planks") != 4 or is_instance_valid(floor_piece):
+		_fail("Taking a floor down should give its 4 planks back")
+	bm.set_active(false)
+	await _frames(3)
+	if bm.active or main.build_bar.visible or not main.inventory_ui.get_node("Hotbar").visible:
+		_fail("Leaving build mode should bring the hotbar back")
+	if main.build_bar == null or Structure.cost_of("s_stairs_stone")[0] != ["stone", 6]:
+		_fail("Stone stairs should cost 6 stone blocks")
+	var stairs := Placeable.create("s_stairs_wood")
+	main.placed_root.add_child(stairs)
+	stairs.global_position = Vector3(8.0, isl.height_at(8.0, 9.0), 9.0)
+	await _frames(3)
+	_player.global_position = stairs.global_position + Vector3(0, 0.1, 2.6)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0
+	Input.action_press("move_forward")
+	var highest := -99.0
+	for i in 150:
+		await physics_frame
+		highest = maxf(highest, _player.global_position.y)
+	Input.action_release("move_forward")
+	if highest < stairs.global_position.y + 2.2:
+		_fail("You should be able to walk up the stairs (%.2f m up)" % (highest - stairs.global_position.y))
+	stairs.free()
+
+	# The pause screen and its pages; the world stops while it's up.
+	_player.global_position = Vector3(0, 0.05, 2.0)
+	_player.velocity = Vector3.ZERO
+	await _frames(5)
+	main._open_menu()
+	if not get_root().get_tree().paused or not main._pause_page.visible or main._menu.visible:
+		_fail("Esc should show the pause screen with the world paused")
+	main.open_settings()
+	if main._pause_page.visible or not main._menu.visible:
+		_fail("Settings should open from the pause screen")
+	await _press_escape()
+	if not main._pause_page.visible or not main.is_menu_open():
+		_fail("Esc in settings should go back to the pause screen")
+	main._show_controls_page()
+	if not main._controls_label.text.contains("BUILDING"):
+		_fail("The controls page should list the controls")
+	await _press_escape()
+	await _press_escape()
+	if main.is_menu_open() or get_root().get_tree().paused:
+		_fail("Esc on the pause screen should resume")
+
+	# The title screen.
+	var title: MainMenu = main.main_menu
+	title.open()
+	if not title.is_open() or not get_root().get_tree().paused or main.hud.visible:
+		_fail("The main menu should cover the paused game")
+	title.start()
+	if title.is_open() or get_root().get_tree().paused or not main.hud.visible or _player.input_locked:
+		_fail("Continue should go into the game")
+	title.open()
+	main.open_settings_from_main_menu()
+	if title.visible or not main._menu.visible:
+		_fail("Settings from the title screen should open settings")
+	main._settings_back()
+	if not title.visible or main.is_menu_open():
+		_fail("Back from settings should return to the title screen")
+	title.start()
+	if is_instance_valid(plant):
+		plant.queue_free()
+	if is_instance_valid(lamp):
+		lamp.queue_free()
+	if on_car and is_instance_valid(on_car):
+		on_car.queue_free()
+	for node in main.placed_root.get_children():
+		if str(node.get("item_id")).begins_with("s_"):
+			node.queue_free()
+	await _frames(3)
 
 
 ## Save and load: change the house, save, build a fresh launcher from the save
@@ -2327,6 +2542,13 @@ func _check_save_load() -> void:
 	main.weather.set_kind("windy", 5.0, true)
 	main.collectibles.collect(5)
 	main.post.day = 4
+	var saved_wall := Placeable.create("s_wall_stone")
+	main.placed_root.add_child(saved_wall)
+	saved_wall.global_position = Vector3(-14.0, main.world.island.height_at(-14.0, 18.0), 18.0)
+	var rack_plant := Placeable.create("potted_plant")
+	car.add_child(rack_plant)
+	rack_plant.position = Vector3(0.25, 0.77, -0.5)
+	car.add_collision_exception_with(rack_plant)
 	car.enter(_player)
 	var car_at := car.global_position
 	var mug_at := mug.global_position
@@ -2343,6 +2565,7 @@ func _check_save_load() -> void:
 	_main.settings_path = TEST_SETTINGS
 	_main.save_path = TEST_SAVE
 	_main.planner_path = TEST_PLANNER
+	_main.show_main_menu = false
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"
 	_main.scan_on_startup = false
@@ -2394,6 +2617,15 @@ func _check_save_load() -> void:
 	await _frames(5)  # shells and gems are placed a couple of physics frames in
 	if loaded.weather.kind != "windy" or not loaded.collectibles.taken.has(5) or loaded.post.day != 4 or not loaded.goals.is_done("photo"):
 		_fail("Weather, found shells, the post and goals should come back (%s, %s, %d, %s)" % [loaded.weather.kind, loaded.collectibles.taken.has(5), loaded.post.day, loaded.goals.is_done("photo")])
+	var wall_back := false
+	for node in loaded.placed_root.get_children():
+		wall_back = wall_back or node.get("item_id") == "s_wall_stone"
+	var plant_back: Node = null
+	for node in loaded_car.get_children():
+		if node is Placeable:
+			plant_back = node
+	if not wall_back or plant_back == null or plant_back.position.distance_to(Vector3(0.25, 0.77, -0.5)) > 0.01:
+		_fail("A stone wall and the plant on the car's rack should come back (wall %s, plant %s)" % [wall_back, plant_back])
 	if loaded.collectibles.ready_to_play and loaded.collectibles._pieces[5].visible:
 		_fail("A shell you found shouldn't be back in the world")
 	loaded_car.try_exit()

@@ -12,7 +12,15 @@ const SCRIPTS := {
 	"planter": "res://scripts/items/placeables/planter.gd",
 	"rain_barrel": "res://scripts/items/placeables/rain_barrel.gd",
 	"storage_crate": "res://scripts/items/placeables/storage_crate.gd",
+	"wall_shelf": "res://scripts/items/placeables/decor.gd",
+	"wall_lamp": "res://scripts/items/placeables/wall_lamp.gd",
+	"poster": "res://scripts/items/placeables/decor.gd",
+	"potted_plant": "res://scripts/items/placeables/decor.gd",
+	"rug": "res://scripts/items/placeables/decor.gd",
+	"bench": "res://scripts/items/placeables/decor.gd",
+	"table": "res://scripts/items/placeables/decor.gd",
 }
+const STRUCTURE_SCRIPT := "res://scripts/build/structure.gd"
 
 var item_id := ""
 ## Finds a real object by its save reference while a save is being loaded
@@ -21,6 +29,8 @@ static var object_finder: Callable
 
 
 static func script_for(id: String) -> Script:
+	if id.begins_with("s_"):
+		return load(STRUCTURE_SCRIPT)
 	return load(SCRIPTS[id]) if SCRIPTS.has(id) else null
 
 
@@ -36,6 +46,16 @@ static func create(id: String) -> Placeable:
 
 
 static var _footprints := {}
+static var _mounts := {}
+
+
+static func mount_of(id: String) -> String:
+	if not _mounts.has(id):
+		var p := create(id)
+		_mounts[id] = p.mount() if p else "floor"
+		if p:
+			p.free()
+	return _mounts[id]
 
 
 static func footprint_of(id: String) -> Vector3:
@@ -65,6 +85,11 @@ func _ready() -> void:
 ## Meshes and collision. The collision's bottom sits at y = 0.
 func build_look() -> void:
 	pass
+
+
+## Where it goes: "floor" (anything flat facing up) or "wall".
+func mount() -> String:
+	return "floor"
 
 
 ## The box it takes up, for checking there's room to put it down.

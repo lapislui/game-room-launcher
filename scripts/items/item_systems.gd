@@ -36,7 +36,13 @@ func tick(seconds: float, game_hours := -1.0) -> void:
 	var batteries: Array[Node] = []
 	var generators: Array = []  # [node, output]
 	var lamps: Array[Node] = []
-	for node in root.get_children():
+	# Everything put down: in the placed root, and up on the car's roof rack.
+	var placed: Array[Node] = []
+	placed.append_array(root.get_children())
+	for node in get_tree().get_nodes_in_group("placeable"):
+		if node.get_parent() != root and not node.is_queued_for_deletion():
+			placed.append(node)
+	for node in placed:
 		match node.get("item_id"):
 			"battery":
 				batteries.append(node)
@@ -47,7 +53,7 @@ func tick(seconds: float, game_hours := -1.0) -> void:
 				generators.append([node, node.output])
 			"wind_turbine":
 				generators.append([node, node.OUTPUT * (1.0 + (weather.wind if weather else 0.0))])
-			"solar_lamp":
+			"solar_lamp", "wall_lamp":
 				lamps.append(node)
 			"planter":
 				if weather and weather.rain > 0.5 and not (is_indoors.is_valid() and is_indoors.call(node.global_position)):

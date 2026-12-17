@@ -38,6 +38,18 @@ const ITEMS := {
 	"snapper": {"name": "Red snapper", "kind": "stack", "stack": 32, "desc": "A rare catch. LMB to eat."},
 	"glowfin": {"name": "Glowfin", "kind": "stack", "stack": 32, "desc": "It glows! Only bites at night. LMB to eat (if you can bear to)."},
 	"old_boot": {"name": "Old boot", "kind": "stack", "stack": 8, "desc": "Somebody lost this. Not for eating."},
+	# Building materials (build mode, B)
+	"planks": {"name": "Planks", "kind": "material", "stack": 64, "desc": "Wood for building: floors, walls, stairs, roofs (B to build)."},
+	"stone": {"name": "Stone blocks", "kind": "material", "stack": 64, "desc": "Stone for building: sturdy floors and walls (B to build)."},
+	"glass": {"name": "Glass panes", "kind": "material", "stack": 64, "desc": "For windows and glass walls (B to build)."},
+	# Decor
+	"wall_shelf": {"name": "Wall shelf", "kind": "place", "stack": 8, "desc": "Goes on a wall. A place for little things."},
+	"wall_lamp": {"name": "Wall lamp", "kind": "place", "stack": 8, "desc": "Goes on a wall. Lights at night from a charged battery bank within 12 m."},
+	"poster": {"name": "Poster", "kind": "place", "stack": 8, "desc": "Goes on a wall. A different print each time."},
+	"potted_plant": {"name": "Potted plant", "kind": "place", "stack": 8, "desc": "A leafy friend for a corner."},
+	"rug": {"name": "Rug", "kind": "place", "stack": 8, "desc": "Soft underfoot. Lies flat on a floor."},
+	"bench": {"name": "Bench", "kind": "place", "stack": 4, "desc": "Somewhere to sit outside. E to sit."},
+	"table": {"name": "Table", "kind": "place", "stack": 4, "desc": "A small wooden table."},
 	# Post
 	"letter": {"name": "Letter", "kind": "tool", "stack": 1, "desc": "LMB to read it."},
 	"postcard": {"name": "Postcard", "kind": "tool", "stack": 1, "desc": "LMB to read it."},

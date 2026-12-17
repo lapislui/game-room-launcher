@@ -19,6 +19,9 @@ const PACKAGES := [
 	[["planter", 1], ["seeds_tomato", 3]],
 	[["mackerel", 2], ["seeds_lettuce", 2]],
 	[["wind_turbine", 1]],
+	[["planks", 12], ["glass", 4]],
+	[["stone", 12], ["poster", 1]],
+	[["planks", 8], ["wall_lamp", 1]],
 ]
 ## Letters and postcards: a little about the island, and hints for the
 ## shells and gems.

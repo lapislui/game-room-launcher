@@ -65,6 +65,16 @@ var _reminder_label: Label
 var _alarm_item := {}  # the alarm ringing now, if any
 var _alarm_ring := 0.0
 var _binocular_overlay: ColorRect
+var build_mode: BuildMode
+var build_bar: BuildBar
+var main_menu: MainMenu
+## Show the title screen at start (tests turn it off).
+var show_main_menu := true
+var _pause_page: PanelContainer
+var _controls_page: PanelContainer
+var _controls_label: Label
+var _pause_buttons: Array[Button] = []
+var _settings_from_title := false
 var _goal_poll := 0.0
 var _glide_from := Vector3.ZERO
 var _last_fuel := -1.0
@@ -175,9 +185,14 @@ func _ready() -> void:
 
 	if scan_on_startup:
 		_start_scan(false)
+	if show_main_menu and not MainMenu.skip_once:
+		main_menu.open.call_deferred()
+	MainMenu.skip_once = false
 
 
 func _exit_tree() -> void:
+	if get_tree():
+		get_tree().paused = false  # (a reload or quit from the pause screen)
 	if _scan_thread != null:
 		_scan_thread.wait_to_finish()
 		_scan_thread = null
@@ -218,6 +233,7 @@ func _setup_input_map() -> void:
 		"photo_mode": [KEY_P],
 		"journal": [KEY_J],
 		"planner": [KEY_N],
+		"build_mode": [KEY_B],
 		"hotbar_prev": [],
 		"hotbar_next": [],
 		"look_left": [],
@@ -449,10 +465,11 @@ func _build_items(_house: HouseExterior) -> void:
 	Placeable.apply_layer(tap, DayNight.OUTSIDE)
 	var crate := Placeable.create("storage_crate")
 	crate.title = "Starter crate"
-	crate.contents = Inventory.new(18)  # a bigger one, so everything fits
+	crate.contents = Inventory.new(27)  # a bigger one, so everything fits
 	for item: Array in [["planter", 2], ["seeds_tomato", 6], ["seeds_lettuce", 6], ["seeds_sunflower", 4],
 			["watering_can", 1, {"water": WateringCan.CAPACITY}], ["solar_panel", 2], ["battery", 1],
-			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1], ["paraglider", 1], ["fishing_rod", 1], ["binoculars", 1]]:
+			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1], ["paraglider", 1], ["fishing_rod", 1], ["binoculars", 1],
+			["planks", 32], ["stone", 24], ["glass", 12], ["wall_lamp", 2], ["potted_plant", 1]]:
 		crate.contents.add(item[0], item[1], item[2] if item.size() > 2 else {})
 	placed_root.add_child(crate)
 	var g := HouseExterior.GARAGE
@@ -819,7 +836,7 @@ func _build_menu() -> void:
 	margin.add_child(box)
 
 	var title := Label.new()
-	title.text = "Paused"
+	title.text = "Settings"
 	title.add_theme_font_size_override("font_size", 30)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
@@ -832,17 +849,6 @@ func _build_menu() -> void:
 	_menu_controls["show_hints"] = _menu_check(box, "Show controls")
 	_menu_controls["head_bob"] = _menu_check(box, "Head bob and landing dip")
 	_menu_controls["third_person"] = _menu_check(box, "Third-person view (V)")
-	var extras := HBoxContainer.new()
-	extras.add_theme_constant_override("separation", 8)
-	box.add_child(extras)
-	for spec: Array in [["Journal (J)", func() -> void: _close_menu(); open_journal()],
-			["Planner (N)", func() -> void: _close_menu(); open_planner()],
-			["Photo mode (P)", func() -> void: _close_menu(); open_photo_mode()]]:
-		var button := Button.new()
-		button.text = spec[0]
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.pressed.connect(spec[1])
-		extras.add_child(button)
 
 	var graphics_row := HBoxContainer.new()
 	box.add_child(graphics_row)
@@ -864,9 +870,9 @@ func _build_menu() -> void:
 	buttons.add_theme_constant_override("separation", 16)
 	box.add_child(buttons)
 	var resume := Button.new()
-	resume.text = "Resume"
+	resume.text = "Back"
 	resume.custom_minimum_size = Vector2(140, 40)
-	resume.pressed.connect(_close_menu)
+	resume.pressed.connect(_settings_back)
 	buttons.add_child(resume)
 	var quit_button := Button.new()
 	quit_button.text = "Quit launcher"
@@ -889,7 +895,152 @@ func _build_menu() -> void:
 	_menu_controls["reset"] = reset_button
 	buttons.add_child(quit_button)
 	box.add_child(reset_button)
+	_build_pause_page(center)
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS  # works while the world is paused
+	var catcher := MenuKeys.new(self)
+	add_child(catcher)
 
+
+## The pause screen (Esc): resume, the game's windows and modes, settings,
+## the controls, saving, back to the title screen, quit.
+func _build_pause_page(center: CenterContainer) -> void:
+	_pause_page = PanelContainer.new()
+	_pause_page.custom_minimum_size = Vector2(380, 0)
+	_pause_page.add_theme_stylebox_override("panel", _menu.get_theme_stylebox("panel"))
+	center.add_child(_pause_page)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 22)
+	_pause_page.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+	var title := Label.new()
+	title.text = "Paused"
+	title.add_theme_font_size_override("font_size", 32)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	_pause_buttons.clear()
+	for spec: Array in [
+			["Resume", _close_menu],
+			["Build mode (B)", func() -> void: _close_menu(); build_mode.set_active(true)],
+			["Journal (J)", func() -> void: _close_menu(); open_journal()],
+			["Planner (N)", func() -> void: _close_menu(); open_planner()],
+			["Photo mode (P)", func() -> void: _close_menu(); open_photo_mode()],
+			["Settings", open_settings],
+			["Controls", func() -> void: _show_controls_page()],
+			["Save game", func() -> void:
+				save_now()
+				show_toast("Saved.")],
+			["Main menu", func() -> void:
+				save_now()
+				_menu.get_meta("root").visible = false
+				main_menu.open()],
+			["Quit launcher", func() -> void:
+				save_now()
+				get_tree().quit()]]:
+		var button := Button.new()
+		button.text = spec[0]
+		button.custom_minimum_size = Vector2(300, 38)
+		button.pressed.connect(spec[1])
+		box.add_child(button)
+		_pause_buttons.append(button)
+	_controls_page = PanelContainer.new()
+	_controls_page.add_theme_stylebox_override("panel", _menu.get_theme_stylebox("panel"))
+	_controls_page.visible = false
+	center.add_child(_controls_page)
+	var cbox := VBoxContainer.new()
+	cbox.add_theme_constant_override("separation", 10)
+	_controls_page.add_child(cbox)
+	var ctitle := Label.new()
+	ctitle.text = "Controls"
+	ctitle.add_theme_font_size_override("font_size", 28)
+	cbox.add_child(ctitle)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(640, 460)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cbox.add_child(scroll)
+	_controls_label = Label.new()
+	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_controls_label.custom_minimum_size = Vector2(620, 0)
+	scroll.add_child(_controls_label)
+	var back := Button.new()
+	back.text = "Back"
+	back.pressed.connect(func() -> void: _show_page(_pause_page))
+	cbox.add_child(back)
+	_controls_page.set_meta("back", back)
+
+
+## Which page of the menu shows: the pause screen, settings or controls.
+func _show_page(page: Control) -> void:
+	for p: Control in [_pause_page, _menu, _controls_page]:
+		p.visible = p == page
+	if page == _pause_page and not _pause_buttons.is_empty():
+		_pause_buttons[0].grab_focus()
+	elif page == _menu:
+		_menu_controls["sensitivity"].grab_focus()
+	elif page == _controls_page:
+		(_controls_page.get_meta("back") as Button).grab_focus()
+
+
+func open_settings() -> void:
+	_show_page(_menu)
+
+
+func _show_controls_page() -> void:
+	_controls_label.text = controls_text()
+	_show_page(_controls_page)
+
+
+## Back from settings: to the pause screen, or the title screen if it came from there.
+func _settings_back() -> void:
+	if _settings_from_title:
+		_settings_from_title = false
+		_menu.get_meta("root").visible = false
+		if not settings.save_settings():
+			show_toast(settings.last_error, true)
+		main_menu.open()
+		return
+	_show_page(_pause_page)
+
+
+func open_settings_from_main_menu() -> void:
+	_settings_from_title = true
+	main_menu.visible = false
+	_open_menu()
+	open_settings()
+
+
+## Esc / B while the menu is up: back a page, or close it.
+func menu_back() -> void:
+	if not is_menu_open():
+		return
+	if _pause_page.visible:
+		_close_menu()
+	else:
+		_settings_back()
+
+
+func controls_text() -> String:
+	return """WALKING
+WASD move    Shift sprint    Space jump (at a ledge: climb or vault; in the air with a paraglider: glide)
+C crouch / crawl / stand (sprinting: slide)    Ctrl hold to crouch    Alt + A/D lean
+E use / pocket    hold E carry or pick up    G pocket what you carry    Q drop
+1-9 or wheel select    Tab backpack    LMB use / throw    RMB use what you carry
+F flashlight    V first / third person    middle mouse zoom    H tidy up (a dream)
+
+BUILDING
+B build mode    Tab Place / Build    F material    1-9 / wheel pick    R rotate    LMB place
+hold E on a placed thing: pick it up (building pieces give their materials back)
+
+THE REST
+M map    J journal    N planner    P photo mode    Z (on the bed) sleep
+Esc pause    In the car: W/S drive, A/D steer, Space handbrake, C camera, L lights, R radio, E get out
+
+CONTROLLER
+L stick move, R stick look, L3 sprint, A jump, B crouch, X use (hold: carry), Y backpack
+RT use / throw, LT use held, LB/RB hotbar, D-pad: light, drop, pocket, rotate
+View map, Menu pause, R3 tidy up. In build mode: LB/RB pick, Y switch tab, D-pad up material, RT place, B done."""
 
 func _menu_slider(box: VBoxContainer, text: String, min_value: float, max_value: float, step: float, fmt: String, display_scale := 1.0) -> HSlider:
 	var row := HBoxContainer.new()
@@ -941,12 +1092,14 @@ func _open_menu() -> void:
 	_menu_controls["music"].set_value_no_signal(settings.music_volume)
 	_menu_controls["graphics"].select(LauncherSettings.GRAPHICS_MODES.find(settings.graphics))
 	_menu.get_meta("root").visible = true
+	_show_page(_pause_page)
+	get_tree().paused = true
 	_lock_input()
-	_menu_controls["sensitivity"].grab_focus()  # so a controller's d-pad can move through the menu
 
 
 func _close_menu() -> void:
 	_menu.get_meta("root").visible = false
+	get_tree().paused = false
 	if not settings.save_settings():
 		show_toast(settings.last_error, true)
 	_unlock_input()
@@ -1062,10 +1215,7 @@ func _notification(what: int) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_menu_open() and (event.is_action_pressed("menu") or (event.is_action_pressed("ui_cancel") and event is InputEventJoypadButton)):
-		_close_menu()
-		get_viewport().set_input_as_handled()
-	elif map_hud and map_hud.is_full_map_open() and (event.is_action_pressed("map") or event.is_action_pressed("menu")
+	if map_hud and map_hud.is_full_map_open() and (event.is_action_pressed("map") or event.is_action_pressed("menu")
 			or (event.is_action_pressed("ui_cancel") and event is InputEventJoypadButton)):
 		toggle_map()
 		get_viewport().set_input_as_handled()
@@ -1166,6 +1316,20 @@ func _build_life() -> void:
 	hud.add_child(_reminder_panel)
 	for window: Control in [journal_ui, planner_ui, letter_ui]:
 		hud.add_child(window)
+	build_mode = BuildMode.new(self)
+	add_child(build_mode)
+	player.builder = build_mode
+	build_bar = BuildBar.new()
+	hud.add_child(build_bar)
+	build_bar.setup(build_mode)
+	build_mode.changed.connect(func() -> void:
+		inventory_ui.get_node("Hotbar").visible = not build_mode.active
+		# The build bar is taller than the hotbar: lift the prompt above it.
+		var prompt_box := _prompt_label.get_parent() as Control
+		prompt_box.offset_top = -250.0 if build_mode.active else -190.0
+		prompt_box.offset_bottom = -148.0 if build_mode.active else -88.0)
+	main_menu = MainMenu.new(self)
+	add_child(main_menu)
 
 
 func open_journal() -> void:

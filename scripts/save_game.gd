@@ -132,6 +132,10 @@ func collect(main: Node) -> Dictionary:
 		for node in main.placed_root.get_children():
 			if node is Placeable and not node.is_queued_for_deletion():
 				placed.append({"id": node.item_id, "transform": _xform(node.global_transform), "state": node.get_state()})
+	if car:  # up on the roof rack: kept relative to the car
+		for node in car.get_children():
+			if node is Placeable and not node.is_queued_for_deletion():
+				placed.append({"id": node.item_id, "transform": _xform(node.transform), "state": node.get_state(), "on_car": true})
 	data["placed"] = placed
 	var drops := []
 	if main.drops_root:
@@ -218,15 +222,26 @@ func apply(main: Node, data: Dictionary) -> void:
 		main.player.clear_focus()
 		for node in main.placed_root.get_children():
 			node.free()
+		if car:
+			for node in car.get_children():
+				if node is Placeable:
+					node.free()
 		for entry: Variant in data["placed"]:
 			if not entry is Dictionary:
 				continue
 			var placed := Placeable.create(str(entry.get("id", "")))
 			if placed == null:
 				continue
+			var state: Variant = entry.get("state", {})
+			if entry.get("on_car", false) and car:
+				car.add_child(placed)
+				placed.transform = _to_xform(entry.get("transform", []), Transform3D.IDENTITY)
+				car.add_collision_exception_with(placed)
+				placed.set_state(state if state is Dictionary else {})
+				Placeable.apply_layer(placed, 1 | 2 | DayNight.OUTSIDE)
+				continue
 			main.placed_root.add_child(placed)
 			placed.global_transform = _to_xform(entry.get("transform", []), Transform3D.IDENTITY)
-			var state: Variant = entry.get("state", {})
 			placed.set_state(state if state is Dictionary else {})
 			Placeable.apply_layer(placed, main.layer_for(placed.global_position))
 	if data.has("drops") and main.drops_root:

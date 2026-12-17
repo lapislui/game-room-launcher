@@ -13,10 +13,10 @@ const GENERIC := "generic"
 const PAD := {
 	XBOX: {"E": "X", "Hold E": "Hold X", "LMB": "RT", "RMB": "LT", "Tab": "Y", "Z": "Y", "R": "D-pad right",
 		"Q": "D-pad down", "G": "D-pad left", "F": "D-pad up", "M": "View", "Esc": "Menu", "C": "B", "Space": "A",
-		"X": "-", "1-9": "LB/RB", "H": "R3"},
+		"X": "-", "1-9": "LB/RB", "H": "R3", "B": "B"},
 	PLAYSTATION: {"E": "Square", "Hold E": "Hold Square", "LMB": "R2", "RMB": "L2", "Tab": "Triangle", "Z": "Triangle",
 		"R": "D-pad right", "Q": "D-pad down", "G": "D-pad left", "F": "D-pad up", "M": "Share", "Esc": "Options",
-		"C": "Circle", "Space": "Cross", "X": "-", "1-9": "L1/R1", "H": "R3"},
+		"C": "Circle", "Space": "Cross", "X": "-", "1-9": "L1/R1", "H": "R3", "B": "Circle"},
 }
 
 const WALK_HINTS := {
