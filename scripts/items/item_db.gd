@@ -29,7 +29,22 @@ const ITEMS := {
 	"repair_kit": {"name": "Repair kit", "kind": "tool", "stack": 8, "desc": "LMB on the car to fix 50% of its damage."},
 	"paraglider": {"name": "Paraglider", "kind": "tool", "stack": 1, "desc": "Jump in mid-air to open it (it only has to be in your backpack). W dives faster, S slows you down, jump again to let go."},
 	"lantern": {"name": "Camping lantern", "kind": "tool", "stack": 1, "desc": "Lights up around you while it's in your hand."},
+	"binoculars": {"name": "Binoculars", "kind": "tool", "stack": 1, "desc": "Hold LMB to look through them (5x zoom)."},
+	# Fishing
+	"fishing_rod": {"name": "Fishing rod", "kind": "tool", "stack": 1, "desc": "LMB at open water to cast. When the float dips, LMB to reel in. Rarer fish bite at night."},
+	"sardine": {"name": "Sardine", "kind": "stack", "stack": 32, "desc": "A little silver fish. LMB to eat."},
+	"bream": {"name": "Golden bream", "kind": "stack", "stack": 32, "desc": "A plump golden fish. LMB to eat."},
+	"mackerel": {"name": "Mackerel", "kind": "stack", "stack": 32, "desc": "Blue and striped. LMB to eat."},
+	"snapper": {"name": "Red snapper", "kind": "stack", "stack": 32, "desc": "A rare catch. LMB to eat."},
+	"glowfin": {"name": "Glowfin", "kind": "stack", "stack": 32, "desc": "It glows! Only bites at night. LMB to eat (if you can bear to)."},
+	"old_boot": {"name": "Old boot", "kind": "stack", "stack": 8, "desc": "Somebody lost this. Not for eating."},
+	# Post
+	"letter": {"name": "Letter", "kind": "tool", "stack": 1, "desc": "LMB to read it."},
+	"postcard": {"name": "Postcard", "kind": "tool", "stack": 1, "desc": "LMB to read it."},
 }
+
+const FISH := ["sardine", "bream", "mackerel", "snapper", "glowfin"]
+const INEDIBLE := ["old_boot"]
 
 const CROP_SEEDS := {"tomato": "seeds_tomato", "lettuce": "seeds_lettuce", "sunflower": "seeds_sunflower"}
 
@@ -86,6 +101,31 @@ static func model(id: String) -> Node3D:
 			var colour: Color = {"seeds_tomato": Color(0.9, 0.26, 0.18), "seeds_lettuce": Color(0.37, 0.75, 0.29), "seeds_sunflower": Color(1.0, 0.79, 0.16)}[id]
 			root.add_child(Build.box_mesh(Vector3(0.1, 0.13, 0.02), Build.material(Color(0.95, 0.9, 0.79), 0.8), Vector3(0, 0.065, 0)))
 			root.add_child(Build.box_mesh(Vector3(0.06, 0.05, 0.021), Build.material(colour, 0.6), Vector3(0, 0.07, 0)))
+		"sardine", "bream", "mackerel", "snapper", "glowfin":
+			var colour: Color = {"sardine": Color(0.62, 0.7, 0.78), "bream": Color(0.88, 0.7, 0.28), "mackerel": Color(0.24, 0.5, 0.69),
+				"snapper": Color(0.89, 0.34, 0.3), "glowfin": Color(0.25, 0.84, 0.84)}[id]
+			var mat := Build.material(colour, 0.35, 0.3)
+			if id == "glowfin":
+				mat = Build.glow_material(colour, 1.5)
+			var fish_body := Build.sphere_mesh(0.05, mat, Vector3(0, 0.04, 0))
+			fish_body.scale = Vector3(0.7, 0.8, 2.0)
+			root.add_child(fish_body)
+			root.add_child(Build.box_mesh(Vector3(0.01, 0.07, 0.05), mat, Vector3(0, 0.04, 0.11)))
+		"old_boot":
+			var leather := Build.material(Color(0.42, 0.29, 0.2), 0.9)
+			root.add_child(Build.box_mesh(Vector3(0.09, 0.16, 0.1), leather, Vector3(0, 0.08, 0.03)))
+			root.add_child(Build.box_mesh(Vector3(0.09, 0.07, 0.2), leather, Vector3(0, 0.035, -0.04)))
+		"fishing_rod":
+			root.add_child(Build.box_mesh(Vector3(0.02, 0.02, 0.9), Build.material(Color(0.79, 0.54, 0.29), 0.6), Vector3(0, 0.02, -0.35), Vector3(0.5, 0, 0)))
+			root.add_child(Build.cylinder_mesh(0.03, 0.04, Build.material(Color(0.75, 0.78, 0.84), 0.3, 0.8), Vector3(0, -0.05, 0.03)))
+		"binoculars":
+			var dark := Build.material(Color(0.22, 0.24, 0.29), 0.6)
+			for x in [-0.045, 0.045]:
+				root.add_child(Build.box_mesh(Vector3(0.06, 0.06, 0.13), dark, Vector3(x, 0.03, 0)))
+		"letter", "postcard":
+			var paper := Build.material(Color(1.0, 0.96, 0.86) if id == "letter" else Color(1.0, 0.98, 0.94), 0.9)
+			root.add_child(Build.box_mesh(Vector3(0.16, 0.005, 0.11), paper, Vector3(0, 0.003, 0)))
+			root.add_child(Build.box_mesh(Vector3(0.03, 0.006, 0.03), Build.material(Color(0.85, 0.29, 0.29), 0.5), Vector3(0, 0.004, 0) if id == "letter" else Vector3(0.05, 0.004, -0.03)))
 		"tomato":
 			root.add_child(Build.sphere_mesh(0.045, Build.material(Color(0.9, 0.22, 0.15), 0.35), Vector3(0, 0.045, 0)))
 		"lettuce":

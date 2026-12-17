@@ -21,6 +21,8 @@ var volume := 0.8  # 0..1
 var invert_y := false
 var show_hints := true
 var head_bob := true
+var music_volume := 0.5  # 0..1, on top of the main volume
+var third_person := false
 ## "battery" (lightest, the default), "balanced" or "high"
 var graphics := "battery"
 var last_error := ""
@@ -42,6 +44,8 @@ func load_settings() -> bool:
 	invert_y = false
 	show_hints = true
 	head_bob = true
+	music_volume = 0.5
+	third_person = false
 	graphics = "battery"
 	last_error = ""
 	if not FileAccess.file_exists(path):
@@ -66,6 +70,8 @@ func load_settings() -> bool:
 	invert_y = bool(data.get("invert_y", false))
 	show_hints = bool(data.get("show_hints", true))
 	head_bob = bool(data.get("head_bob", true))
+	music_volume = clampf(float(data.get("music_volume", 0.5)), 0.0, 1.0)
+	third_person = bool(data.get("third_person", false))
 	graphics = str(data.get("graphics", "battery"))
 	if not GRAPHICS_MODES.has(graphics):
 		graphics = "battery"
@@ -87,6 +93,8 @@ func save_settings() -> bool:
 		"invert_y": invert_y,
 		"show_hints": show_hints,
 		"head_bob": head_bob,
+		"music_volume": music_volume,
+		"third_person": third_person,
 		"graphics": graphics,
 	}
 	file.store_string(JSON.stringify(data, "\t"))

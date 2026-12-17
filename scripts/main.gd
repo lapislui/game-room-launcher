@@ -40,10 +40,34 @@ var drops_root: Node3D  # goods dropped on the ground
 var item_systems: ItemSystems
 var inventory_ui: InventoryUI
 var map_hud: MapHUD
+var hud: CanvasLayer
 var _fade: ColorRect  # black, for falling asleep
 var _underwater: ColorRect
 var sleeping := false
 var dream_tidy: DreamTidy
+var soundscape: Soundscape
+var weather: Weather
+var wildlife: Wildlife
+var collectibles: Collectibles
+var post: Post
+var mailbox: Node
+var goals: Goals
+var planner: Planner
+var planner_path := "user://planner.json"
+var town_people: TownPeople
+var fishing: Fishing
+var photo_mode: PhotoMode
+var journal_ui: JournalUI
+var planner_ui: PlannerUI
+var letter_ui: LetterUI
+var _reminder_panel: PanelContainer
+var _reminder_label: Label
+var _alarm_item := {}  # the alarm ringing now, if any
+var _alarm_ring := 0.0
+var _binocular_overlay: ColorRect
+var _goal_poll := 0.0
+var _glide_from := Vector3.ZERO
+var _last_fuel := -1.0
 const WAKE_HOUR := 7.0
 const SLEEP_FROM := 18.0
 ## 0 = inside the house, 1 = outside (eased as you walk through a door).
@@ -95,7 +119,7 @@ var _power_timer := 0.0
 ## Frame cap while you're in the room, per graphics mode (0 = the monitor's refresh rate).
 const MODE_FPS := {"battery": 30, "balanced": 60, "high": 0}
 const BACKGROUND_FPS := 10
-const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   C crouch / crawl   Alt+A/D lean   Space at a ledge climb / vault   M map   H tidy up   F flashlight   Esc menu"
+const WALK_HINT := "WASD move   Shift sprint   E use / pocket   hold E carry   1-9 select   Tab backpack   LMB use / throw   Q drop   G pocket carried   R rotate   C crouch / crawl   Alt+A/D lean   Space at a ledge climb / vault   M map   V view   P photo   J journal   N planner   H tidy up   F flashlight   Esc menu"
 const DRIVE_HINT := "W drive   S brake / reverse   A D steer   Space handbrake   C camera   L lights   R radio   E get out   Esc menu"  # tabbed out, room still visible on another screen
 const HIDDEN_FPS := 2  # minimised, or a game is running: nothing is drawn
 
@@ -109,6 +133,7 @@ func _ready() -> void:
 	_spawn_player()
 	_build_hud()
 	_build_dialogs()
+	_build_life()
 
 	library = GameLibrary.new(library_path)
 	if not library.load_games():
@@ -138,6 +163,7 @@ func _ready() -> void:
 	_games_root.name = "Games"
 	add_child(_games_root)
 	rebuild_games()
+	collectibles.place()
 	cover_art.fetch_missing(library.games)
 
 	save_game = SaveGame.new(save_path)
@@ -155,6 +181,9 @@ func _exit_tree() -> void:
 	if _scan_thread != null:
 		_scan_thread.wait_to_finish()
 		_scan_thread = null
+	if soundscape:
+		soundscape.stop_all()  # streams still playing at exit would leak
+		soundscape.set_process(false)
 
 
 # ---------------------------------------------------------------- controls
@@ -185,6 +214,10 @@ func _setup_input_map() -> void:
 		"sleep": [KEY_Z],
 		"tidy_up": [KEY_H],
 		"lean": [KEY_ALT],
+		"view_toggle": [KEY_V],
+		"photo_mode": [KEY_P],
+		"journal": [KEY_J],
+		"planner": [KEY_N],
 		"hotbar_prev": [],
 		"hotbar_next": [],
 		"look_left": [],
@@ -205,7 +238,7 @@ func _setup_input_map() -> void:
 			event.physical_keycode = keycode
 			InputMap.action_add_event(action, event)
 
-	var mouse := {"throw": MOUSE_BUTTON_LEFT, "use_held": MOUSE_BUTTON_RIGHT}
+	var mouse := {"throw": MOUSE_BUTTON_LEFT, "use_held": MOUSE_BUTTON_RIGHT, "zoom": MOUSE_BUTTON_MIDDLE}
 	for action: String in mouse:
 		if InputMap.has_action(action) and not InputMap.action_get_events(action).is_empty():
 			continue
@@ -277,6 +310,10 @@ func _has_pad_event(action: String) -> bool:
 ## Whichever was used last, keyboard and mouse or a controller, sets the
 ## button names in prompts and the controls bar.
 func _input(event: InputEvent) -> void:
+	if is_alarm_ringing() and (event.is_action_pressed("interact") or event.is_action_pressed("sleep")):
+		dismiss_alarm(5 if event.is_action_pressed("sleep") else 0)
+		get_viewport().set_input_as_handled()
+		return
 	var wanted := Glyphs.style
 	if event is InputEventJoypadButton:
 		wanted = Glyphs.style_for(Input.get_joy_name(event.device))
@@ -412,9 +449,10 @@ func _build_items(_house: HouseExterior) -> void:
 	Placeable.apply_layer(tap, DayNight.OUTSIDE)
 	var crate := Placeable.create("storage_crate")
 	crate.title = "Starter crate"
+	crate.contents = Inventory.new(18)  # a bigger one, so everything fits
 	for item: Array in [["planter", 2], ["seeds_tomato", 6], ["seeds_lettuce", 6], ["seeds_sunflower", 4],
 			["watering_can", 1, {"water": WateringCan.CAPACITY}], ["solar_panel", 2], ["battery", 1],
-			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1], ["paraglider", 1]]:
+			["solar_lamp", 4], ["rain_barrel", 1], ["repair_kit", 2], ["lantern", 1], ["paraglider", 1], ["fishing_rod", 1], ["binoculars", 1]]:
 		crate.contents.add(item[0], item[1], item[2] if item.size() > 2 else {})
 	placed_root.add_child(crate)
 	var g := HouseExterior.GARAGE
@@ -557,6 +595,8 @@ func rebuild_games() -> void:
 	game_monitor.set_games(exes)
 	_sync_running()
 	_apply_light_quality()  # the shelves were rebuilt with their lights
+	if post:
+		post.check_games(post.known_games.is_empty())
 
 
 func _make_shelf(node_name: String, layout: String, width: float, xform: Transform3D) -> StaticBody3D:
@@ -619,7 +659,7 @@ func _color_for(title: String) -> Color:
 # ---------------------------------------------------------------- HUD
 
 func _build_hud() -> void:
-	var hud := CanvasLayer.new()
+	hud = CanvasLayer.new()
 	hud.name = "HUD"
 	add_child(hud)
 
@@ -787,9 +827,22 @@ func _build_menu() -> void:
 	_menu_controls["sensitivity"] = _menu_slider(box, "Mouse sensitivity", 0.2, 4.0, 0.05, "%.2fx")
 	_menu_controls["fov"] = _menu_slider(box, "Field of view", 50.0, 110.0, 1.0, "%d°")
 	_menu_controls["volume"] = _menu_slider(box, "Volume", 0.0, 1.0, 0.01, "%.0f%%", 100.0)
+	_menu_controls["music"] = _menu_slider(box, "Music", 0.0, 1.0, 0.01, "%.0f%%", 100.0)
 	_menu_controls["invert_y"] = _menu_check(box, "Invert mouse Y")
 	_menu_controls["show_hints"] = _menu_check(box, "Show controls")
 	_menu_controls["head_bob"] = _menu_check(box, "Head bob and landing dip")
+	_menu_controls["third_person"] = _menu_check(box, "Third-person view (V)")
+	var extras := HBoxContainer.new()
+	extras.add_theme_constant_override("separation", 8)
+	box.add_child(extras)
+	for spec: Array in [["Journal (J)", func() -> void: _close_menu(); open_journal()],
+			["Planner (N)", func() -> void: _close_menu(); open_planner()],
+			["Photo mode (P)", func() -> void: _close_menu(); open_photo_mode()]]:
+		var button := Button.new()
+		button.text = spec[0]
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(spec[1])
+		extras.add_child(button)
 
 	var graphics_row := HBoxContainer.new()
 	box.add_child(graphics_row)
@@ -884,6 +937,8 @@ func _open_menu() -> void:
 	_menu_controls["invert_y"].set_pressed_no_signal(settings.invert_y)
 	_menu_controls["show_hints"].set_pressed_no_signal(settings.show_hints)
 	_menu_controls["head_bob"].set_pressed_no_signal(settings.head_bob)
+	_menu_controls["third_person"].set_pressed_no_signal(settings.third_person)
+	_menu_controls["music"].set_value_no_signal(settings.music_volume)
 	_menu_controls["graphics"].select(LauncherSettings.GRAPHICS_MODES.find(settings.graphics))
 	_menu.get_meta("root").visible = true
 	_lock_input()
@@ -907,6 +962,8 @@ func _read_menu() -> void:
 	settings.invert_y = _menu_controls["invert_y"].button_pressed
 	settings.show_hints = _menu_controls["show_hints"].button_pressed
 	settings.head_bob = _menu_controls["head_bob"].button_pressed
+	settings.third_person = _menu_controls["third_person"].button_pressed
+	settings.music_volume = _menu_controls["music"].value
 	settings.graphics = LauncherSettings.GRAPHICS_MODES[maxi(0, _menu_controls["graphics"].selected)]
 	_apply_settings()
 
@@ -914,10 +971,15 @@ func _read_menu() -> void:
 func _apply_settings() -> void:
 	player.sensitivity_scale = settings.mouse_sensitivity
 	player.invert_y = settings.invert_y
-	player.camera.fov = settings.fov
+	player.base_fov = settings.fov
+	player.camera.fov = settings.fov / player.zoom
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(settings.volume, 0.0001)))
 	_hint_label.visible = settings.show_hints
 	player.head_bob = settings.head_bob
+	if soundscape:
+		soundscape.set_music_volume(settings.music_volume)
+	if player.third_person != settings.third_person:
+		player.set_third_person(settings.third_person)
 	apply_graphics()
 
 
@@ -947,8 +1009,13 @@ func apply_graphics() -> void:
 		car.set_view_distance(far)
 	_env.fog_depth_begin = far * 0.35
 	_env.fog_depth_end = far * 0.95
+	if day_night:
+		day_night.fog_begin = far * 0.35
+		day_night.fog_end = far * 0.95
 	if nature:
 		nature.set_quality(mode)
+	if wildlife:
+		wildlife.set_detail(mode)
 	if day_night:
 		day_night.sun.directional_shadow_max_distance = {"battery": 35.0, "balanced": 70.0, "high": 120.0}[mode]
 		day_night.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if battery else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -1004,6 +1071,204 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+# ---------------------------------------------------------------- life on the island
+
+## Weather, sound, wildlife, townspeople, shells and gems, the post, fishing,
+## goals, the planner, photo mode and their windows.
+func _build_life() -> void:
+	soundscape = Soundscape.new(self)
+	add_child(soundscape)
+	weather = Weather.new()
+	weather.setup(day_night)
+	weather.camera_source = func() -> Camera3D: return get_viewport().get_camera_3d()
+	weather.is_outdoors = func(pos: Vector3) -> bool: return not is_indoors(pos)
+	weather.changed.connect(func(kind: String) -> void:
+		if not player.input_locked:
+			show_toast(Weather.SAY[kind]))
+	add_child(weather)
+	item_systems.weather = weather
+	wildlife = Wildlife.new(self)
+	world.add_child(wildlife)
+	wildlife.build()
+	collectibles = Collectibles.new(self)
+	add_child(collectibles)
+	mailbox = world.find_child("Mailbox", true, false)
+	post = Post.new(self, mailbox)
+	add_child(post)
+	mailbox.contents.changed.connect(post.refresh_pending)
+	post.delivered.connect(func(what: String) -> void:
+		if what == "package" and not sleeping:
+			show_toast("The post's been: there's something in the mailbox."))
+	goals = Goals.new()
+	add_child(goals)
+	goals.completed.connect(func(_id: String, title: String) -> void:
+		Sfx.play_at(player, "chime", -2.0, 1.15)
+		show_toast("Achievement: %s" % title))
+	player.did_something.connect(goals.note)
+	collectibles.found.connect(func(_k: int, total: int) -> void: goals.set_count("collectible", total))
+	planner = Planner.new()
+	planner.path = planner_path
+	planner.load_file()
+	planner.reminder.connect(_on_reminder)
+	add_child(planner)
+	town_people = TownPeople.new(self)
+	world.add_child(town_people)
+	town_people.build()
+	fishing = Fishing.new(self)
+	add_child(fishing)
+	player.fishing_requested.connect(fishing.use)
+	photo_mode = PhotoMode.new(self)
+	add_child(photo_mode)
+	photo_mode.photo_taken.connect(func(_path: String) -> void: goals.note("photo"))
+	player.photo_requested.connect(open_photo_mode)
+	player.journal_requested.connect(open_journal)
+	player.planner_requested.connect(open_planner)
+	player.letter_requested.connect(func(data: Dictionary) -> void: letter_ui.show_letter(data))
+	dream_tidy.finished.connect(func(count: int) -> void:
+		if count > 0:
+			goals.note("tidy"))
+	journal_ui = JournalUI.new()
+	journal_ui.setup(player, goals)
+	planner_ui = PlannerUI.new()
+	planner_ui.setup(player, planner)
+	letter_ui = LetterUI.new()
+	letter_ui.setup(player)
+	_binocular_overlay = ColorRect.new()
+	_binocular_overlay.name = "Binoculars"
+	_binocular_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_binocular_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var binocular_mat := ShaderMaterial.new()
+	binocular_mat.shader = preload("res://shaders/binoculars.gdshader")
+	_binocular_overlay.material = binocular_mat
+	_binocular_overlay.visible = false
+	hud.add_child(_binocular_overlay)
+	hud.move_child(_binocular_overlay, 1)
+	_reminder_panel = PanelContainer.new()
+	_reminder_panel.name = "Reminder"
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.12, 0.08, 0.2, 0.92)
+	style.border_color = Color(1.0, 0.8, 0.35)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(14)
+	_reminder_panel.add_theme_stylebox_override("panel", style)
+	_reminder_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_reminder_panel.offset_left = -300
+	_reminder_panel.offset_right = 300
+	_reminder_panel.offset_top = 72
+	_reminder_panel.grow_vertical = Control.GROW_DIRECTION_END
+	_reminder_panel.visible = false
+	_reminder_label = Label.new()
+	_reminder_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_reminder_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_reminder_label.add_theme_font_size_override("font_size", 19)
+	_reminder_panel.add_child(_reminder_label)
+	hud.add_child(_reminder_panel)
+	for window: Control in [journal_ui, planner_ui, letter_ui]:
+		hud.add_child(window)
+
+
+func open_journal() -> void:
+	if not _any_window_open():
+		journal_ui.open()
+
+
+func open_planner() -> void:
+	if not _any_window_open():
+		planner_ui.open()
+
+
+func open_photo_mode() -> void:
+	if not _any_window_open() and not player.driving:
+		photo_mode.open()
+
+
+func _any_window_open() -> bool:
+	return is_menu_open() or inventory_ui.is_open() or map_hud.is_full_map_open() or sleeping \
+		or journal_ui.visible or planner_ui.visible or letter_ui.visible or photo_mode.active
+
+
+## A reminder from the planner: a banner (an alarm keeps ringing until
+## dismissed), and if someone from town is about, they come and tell you.
+func _on_reminder(item: Dictionary, soon: bool) -> void:
+	var text := Planner.describe(item)
+	if soon:
+		_reminder_label.text = "Coming up in %d minutes: %s" % [Planner.HEADS_UP, text]
+	elif item["alarm"]:
+		_reminder_label.text = Glyphs.translate("ALARM: %s\n[E]  Dismiss      [Z]  Snooze 5 min" % text)
+		_alarm_item = item
+		_alarm_ring = 0.0
+	else:
+		_reminder_label.text = "Now: %s" % text
+	_reminder_panel.visible = true
+	Sfx.play_at(player, "chime", 0.0, 1.0)
+	if _alarm_item.is_empty():
+		var shown := _reminder_label.text
+		get_tree().create_timer(10.0).timeout.connect(func() -> void:
+			if _reminder_label.text == shown and _alarm_item.is_empty():
+				_reminder_panel.visible = false)
+	var messenger := town_people.nearest(70.0)
+	if messenger:
+		messenger.deliver(("Hey! In %d minutes: %s." if soon else "Hey! It's time: %s.") % ([Planner.HEADS_UP, text] if soon else [text]))
+
+
+func _ring_alarm(delta: float) -> void:
+	if _alarm_item.is_empty():
+		return
+	_alarm_ring -= delta
+	if _alarm_ring <= 0.0:
+		_alarm_ring = 2.5
+		Sfx.play_at(player, "chime", 2.0, 1.3)
+
+
+func dismiss_alarm(snooze_minutes := 0) -> void:
+	if _alarm_item.is_empty():
+		return
+	if snooze_minutes > 0:
+		planner.snooze(int(_alarm_item["id"]), snooze_minutes)
+		show_toast("Snoozed for %d minutes." % snooze_minutes)
+	_alarm_item = {}
+	_reminder_panel.visible = false
+
+
+func is_alarm_ringing() -> bool:
+	return not _alarm_item.is_empty()
+
+
+## Goals you get by being somewhere or doing something over time.
+func _poll_goals() -> void:
+	if goals == null or player == null:
+		return
+	var pos := player.global_position
+	if player.driving and pos.x > 90.0:
+		goals.note("drive_town")
+	if car:
+		if _last_fuel >= 0.0 and car.fuel > _last_fuel + 0.5:
+			goals.note("refuel")
+		_last_fuel = car.fuel
+	if HouseExterior.GARAGE.has_point(Vector2(pos.x, pos.z)) and pos.y > 2.8:
+		goals.note("on_garage_roof")
+	var hollow: Node3D = world.find_child("HollowLog", true, false)
+	if player.crawling and hollow and pos.distance_to(hollow.global_position) < 0.8:
+		goals.note("crawled_log")
+	if player.swimming:
+		goals.note("swim")
+	if player.gliding:
+		if _glide_from == Vector3.ZERO:
+			_glide_from = pos
+		elif Vector2(pos.x - _glide_from.x, pos.z - _glide_from.z).length() >= 100.0:
+			goals.note("glide_100")
+	else:
+		_glide_from = Vector3.ZERO
+	if weather.rain > 0.5 and not is_indoors(pos) and not player.driving:
+		goals.note("in_rain")
+	for node in placed_root.get_children():
+		if node.get("item_id") == "solar_lamp" and node.lit:
+			goals.note("lamp_lit")
+		elif node.get("item_id") == "battery" and node.charge >= node.CAPACITY - 0.5:
+			goals.note("battery_full")
+
+
 # ---------------------------------------------------------------- map
 
 ## The places on the compass, minimap and full map.
@@ -1050,6 +1315,7 @@ func sleep_till_morning() -> void:
 	fade_out.tween_property(_fade, "color:a", 1.0, 1.0)
 	await fade_out.finished
 	var hours := pass_time(fposmod(WAKE_HOUR - hour, 24.0))
+	goals.note("sleep")
 	save_now()
 	await get_tree().create_timer(0.6).timeout
 	var fade_in := create_tween()
@@ -1071,6 +1337,9 @@ func pass_time(hours: float) -> float:
 		day_night.set_hour(start + done)
 		var real_seconds := chunk * DayNight.DAY_MINUTES * 60.0 / 24.0
 		item_systems.tick(real_seconds, chunk)
+		weather.advance(chunk)
+		if Post._crossed(start + done - chunk, start + done, Post.DELIVERY_HOUR):
+			post.morning()
 	world.set_night(day_night.is_night)
 	return hours
 
@@ -1246,6 +1515,7 @@ func _launch_case(case_body: Node) -> void:
 	if error.is_empty():
 		library.mark_played(case_body.exe_path)
 		show_toast("Starting %s..." % case_body.game_name)
+		goals.note("launch")
 		tv.now_playing(case_body.game_name, case_body.case_color, case_body.cover_texture)
 		_pending_launch = case_body.exe_path
 		_pending_deadline = Time.get_ticks_msec() / 1000.0 + LAUNCH_TIMEOUT
@@ -1312,6 +1582,13 @@ func _close_game(exe: String) -> void:
 func _process(delta: float) -> void:
 	if _underwater:
 		_underwater.visible = not player.driving and player.is_underwater()
+	if _binocular_overlay:
+		_binocular_overlay.visible = player.binocular_view
+	_ring_alarm(delta)
+	_goal_poll -= delta
+	if _goal_poll <= 0.0:
+		_goal_poll = 0.5
+		_poll_goals()
 	_autosave_timer -= delta
 	if _autosave_timer <= 0.0:
 		save_now()

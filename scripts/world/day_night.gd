@@ -20,6 +20,12 @@ var sky_material := ProceduralSkyMaterial.new()
 var env: Environment
 ## Daylight 0 (night) .. 1 (midday), for the outdoor ambient light.
 var daylight := 1.0
+## From the weather (0..1): grey skies and a weaker sun; fog pulls the view in.
+var overcast := 0.0
+var fog_amount := 0.0
+## The view distance's fog, set by the graphics mode; fog shortens it.
+var fog_begin := 100.0
+var fog_end := 280.0
 var _refresh := 0.0
 
 
@@ -82,7 +88,7 @@ func _update() -> void:
 	var height := sun_height()
 	daylight = smoothstep(-0.12, 0.35, height)
 	var golden := 1.0 - smoothstep(0.0, 0.35, absf(height))  # near the horizon
-	sun.light_energy = smoothstep(-0.05, 0.15, height) * 1.25
+	sun.light_energy = smoothstep(-0.05, 0.15, height) * 1.25 * (1.0 - overcast * 0.65)
 	sun.light_color = Color(1.0, 0.96, 0.9).lerp(Color(1.0, 0.55, 0.28), golden)
 	sun.visible = height > -0.08
 	moon.light_energy = (1.0 - smoothstep(-0.2, 0.05, height)) * 0.32
@@ -96,6 +102,9 @@ func _update() -> void:
 	var night_horizon := Color(0.05, 0.07, 0.15)
 	var top := night_top.lerp(day_top, daylight).lerp(dusk_top, golden * 0.6)
 	var horizon := night_horizon.lerp(day_horizon, daylight).lerp(dusk_horizon, golden * 0.75)
+	var grey := Color(0.5, 0.53, 0.58) * lerpf(0.12, 1.0, daylight)
+	top = top.lerp(grey * 0.85, overcast * 0.8)
+	horizon = horizon.lerp(grey, overcast * 0.7)
 	sky_material.sky_top_color = top
 	sky_material.sky_horizon_color = horizon
 	# Below the horizon you're looking at far-off sea (high up on a hill or a
@@ -106,6 +115,8 @@ func _update() -> void:
 	sky_material.sky_energy_multiplier = lerpf(0.25, 1.0, daylight)
 	env.fog_light_color = horizon
 	env.fog_light_energy = lerpf(0.3, 1.0, daylight)
+	env.fog_depth_begin = lerpf(fog_begin, 4.0, fog_amount)
+	env.fog_depth_end = lerpf(fog_end, 70.0, fog_amount)
 
 	var night := height < -0.05
 	if night != is_night:
@@ -116,4 +127,4 @@ func _update() -> void:
 ## The light outside, for the outdoor half of the ambient blend.
 func outdoor_ambient() -> Array:
 	var color := Color(0.3, 0.36, 0.6).lerp(Color(0.62, 0.7, 0.85), daylight)
-	return [color, lerpf(0.28, 0.6, daylight)]  # moonlit nights, not pitch black
+	return [color.lerp(Color(0.55, 0.58, 0.64), overcast * 0.5), lerpf(0.28, 0.6, daylight) * (1.0 - overcast * 0.2)]  # moonlit nights, not pitch black

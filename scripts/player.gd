@@ -21,6 +21,14 @@ signal hotbar_changed
 signal sleep_requested
 signal map_requested
 signal tidy_requested
+signal view_changed(third_person: bool)
+signal photo_requested
+signal journal_requested
+signal planner_requested
+signal letter_requested(data: Dictionary)
+signal fishing_requested
+## Something worth noting for goals and achievements ("pocket", "sow", ...).
+signal did_something(what: String)
 
 const WALK_SPEED := 4.0
 const SPRINT_SPEED := 7.0
@@ -101,6 +109,12 @@ var _was_on_floor := true
 var _fall_speed := 0.0
 ## Where footsteps land on the island's own ground (set by main).
 var island: Island
+## Your own body: seen in third person, only its shadow in first person.
+var body_look: CharacterLook
+var third_person := false
+var base_fov := 75.0
+var zoom := 1.0  # 1 normal; 2 holding the middle mouse button; 5 through binoculars
+var binocular_view := false
 var swimming := false
 var gliding := false
 var _glider: Node3D
@@ -166,7 +180,7 @@ func _ready() -> void:
 	_ray.name = "InteractRay"
 	_ray.target_position = Vector3(0.0, 0.0, -INTERACT_DISTANCE)
 	_ray.add_exception(self)
-	camera.add_child(_ray)
+	head.add_child(_ray)  # from the eyes, so it works the same in third person
 
 	flashlight = SpotLight3D.new()
 	flashlight.name = "Flashlight"
@@ -178,9 +192,14 @@ func _ready() -> void:
 	flashlight.light_color = Color(1.0, 0.95, 0.85)
 	flashlight.shadow_enabled = true
 	flashlight.visible = false
-	camera.add_child(flashlight)
+	head.add_child(flashlight)
 
 	_build_glider()
+	body_look = CharacterLook.new().build(Color(0.86, 0.66, 0.5), Color(0.33, 0.42, 0.92), Color(0.2, 0.22, 0.3), Color(0.12, 0.08, 0.06))
+	body_look.name = "Body"
+	add_child(body_look)
+	body_look.set_layers(1 | 2 | DayNight.OUTSIDE)
+	body_look.set_shadow_only(true)
 	inventory.changed.connect(_on_inventory_changed)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -206,7 +225,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var motion := event as InputEventMouseMotion
 	if motion and captured:
-		var sensitivity := MOUSE_SENSITIVITY * sensitivity_scale
+		var sensitivity := MOUSE_SENSITIVITY * sensitivity_scale / zoom
 		rotate_y(-motion.relative.x * sensitivity)
 		head.rotate_x(motion.relative.y * sensitivity * (1.0 if invert_y else -1.0))
 		var limit := deg_to_rad(MAX_PITCH_DEG)
@@ -242,6 +261,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		map_requested.emit()
 	elif event.is_action_pressed("tidy_up"):
 		tidy_requested.emit()
+	elif event.is_action_pressed("view_toggle"):
+		set_third_person(not third_person)
+	elif event.is_action_pressed("photo_mode"):
+		photo_requested.emit()
+	elif event.is_action_pressed("journal"):
+		journal_requested.emit()
+	elif event.is_action_pressed("planner"):
+		planner_requested.emit()
 	elif event.is_action_pressed("inventory"):
 		_open_inventory()
 	elif event.is_action_pressed("drop_item"):
@@ -394,7 +421,7 @@ func _carry(_delta: float) -> void:
 ## World position carried things are pulled towards.
 func hold_point() -> Vector3:
 	var offset := held.hold_offset if held else Vector3(0.0, -0.32, -1.15)
-	return camera.global_transform * offset
+	return head.global_transform * offset
 
 
 # ---------------------------------------------------------------- sitting, flashlight
@@ -453,6 +480,10 @@ func leave_car(car: Node, exit_at: Vector3) -> void:
 	camera.current = true
 	_update_prompt()
 
+func did(what: String) -> void:
+	did_something.emit(what)
+
+
 func is_on_bed() -> bool:
 	return seated_on != null and seated_on.get("style") == "bed"
 
@@ -479,6 +510,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if seated_on == null:
 		_move(delta)
+	else:
+		_update_view(delta)
 	_carry(delta)
 
 	if _e_down and not _e_consumed:
@@ -588,7 +621,7 @@ func _stick_look(delta: float) -> void:
 	if look == Vector2.ZERO:
 		return
 	look = look * look.length()  # gentle near the middle, fast at the edge
-	var speed := STICK_LOOK_SPEED * sensitivity_scale * delta
+	var speed := STICK_LOOK_SPEED * sensitivity_scale * delta / zoom
 	rotate_y(-look.x * speed)
 	head.rotate_x(look.y * speed * (1.0 if invert_y else -1.0))
 	var limit := deg_to_rad(MAX_PITCH_DEG)
@@ -890,6 +923,71 @@ func _update_view(delta: float) -> void:
 			side = clampf(lean * LEAN_DISTANCE, -room, room)
 		head.position.x = side
 		head.rotation.z = -lean * LEAN_ROLL
+	_update_zoom(delta)
+	if third_person:
+		_place_chase_camera()
+	_animate_body(delta)
+
+
+func set_third_person(on: bool) -> void:
+	third_person = on
+	body_look.set_shadow_only(not on)
+	if not on:
+		camera.position = Vector3.ZERO
+	_hand_id = "-"  # rebuild (or hide) the item in your hand
+	_refresh_hand()
+	view_changed.emit(on)
+
+
+## Behind and a little over the shoulder; pulled in so walls don't get between.
+func _place_chase_camera() -> void:
+	var want := Vector3(0.45, 0.35, 3.2)
+	var from := head.global_position
+	var to := head.global_transform * want
+	var hit := _cast(get_world_3d().direct_space_state, from, to)
+	var dist := want.length()
+	if not hit.is_empty():
+		dist = maxf(0.3, from.distance_to(hit["position"]) - 0.25)
+	camera.position = want.normalized() * dist
+
+
+func _update_zoom(delta: float) -> void:
+	var target := 1.0
+	binocular_view = false
+	if not input_locked and held == null and selected_id() == "binoculars" and Input.is_action_pressed("throw"):
+		target = 5.0
+		binocular_view = true
+	elif not input_locked and Input.is_action_pressed("zoom"):
+		target = 2.0
+	zoom = move_toward(zoom, target, delta * 14.0)
+	camera.fov = base_fov / zoom
+
+
+func _animate_body(delta: float) -> void:
+	body_look.visible = driving == null
+	if not body_look.visible:
+		return
+	var speed := Vector2(velocity.x, velocity.z).length()
+	var pose := "stand"
+	if swimming:
+		pose = "swim"
+	elif gliding:
+		pose = "glide"
+	elif climbing:
+		pose = "climb"
+	elif seated_on:
+		pose = "sit"
+	elif sliding:
+		pose = "slide"
+	elif crawling:
+		pose = "crawl"
+	elif crouching:
+		pose = "crouch"
+	elif not is_on_floor() and not traversing:
+		pose = "fall"
+	elif speed > 0.3:
+		pose = "walk"
+	body_look.animate(delta, pose, maxf(speed, 1.5 if pose == "climb" and absf(velocity.y) > 0.0 else speed), head.rotation.x, lean)
 
 
 # ---------------------------------------------------------------- swimming
@@ -1192,6 +1290,7 @@ func pocket(body: Pickable) -> void:
 		return
 	if inventory.add_object(body, selected):
 		Sfx.play_at(self, "pickup", -6.0)
+		did("pocket")
 		if body.has_method("set_focused"):
 			body.set_focused(false)
 		_refresh_hand()
@@ -1260,9 +1359,18 @@ func use_equipped() -> void:
 			if _ghost and _ghost_ok:
 				_place_selected()
 		"tool":
-			if focused and focused.has_method("use_tool") and focused.use_tool(id, self):
+			if id == "fishing_rod":
+				fishing_requested.emit()
+			elif id == "letter" or id == "postcard":
+				letter_requested.emit(selected_data())
+				did("read_letter")
+			elif focused and focused.has_method("use_tool") and focused.use_tool(id, self):
 				hotbar_changed.emit()
+				did("tool:" + id)
 		"stack":
+			if ItemDB.INEDIBLE.has(id):
+				toast("You can't eat that.")
+				return
 			consume_selected(1)
 			Sfx.play_at(self, "pickup", -10.0, 0.7)
 			toast("Tasty.")
@@ -1311,6 +1419,10 @@ func pick_up_placed(placed: Placeable) -> void:
 func _open_inventory() -> void:
 	if focused and focused.get("contents") is Inventory:
 		open_container(focused.contents, focused.get("title"))
+		if focused.get("title") == "Starter crate":
+			did("open_starter")
+		elif focused.name == "Mailbox":
+			did("open_mailbox")
 	elif focused and focused.is_in_group("car"):
 		open_container(focused.boot, "Car boot")
 	else:
@@ -1332,7 +1444,7 @@ func _on_inventory_changed() -> void:
 ## The selected tool or goods, shown low on the right. Objects come out for real.
 func _refresh_hand() -> void:
 	var id := selected_id()
-	if held or seated_on or driving or gliding or swimming or id == "object":
+	if held or seated_on or driving or gliding or swimming or third_person or id == "object":
 		id = ""
 	if id == _hand_id:
 		return

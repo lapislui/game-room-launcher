@@ -8,6 +8,7 @@ const TICK := 1.0
 
 var root: Node3D
 var day_night: DayNight
+var weather: Weather
 ## Is a point inside the house? (no sun on panels indoors)
 var is_indoors: Callable
 var _timer := 0.0
@@ -41,17 +42,20 @@ func tick(seconds: float, game_hours := -1.0) -> void:
 				batteries.append(node)
 			"solar_panel":
 				var sunny: bool = not (is_indoors.is_valid() and is_indoors.call(node.global_position))
-				node.output = node.PEAK * daylight if sunny else 0.0
+				var clouds := weather.overcast if weather else 0.0
+				node.output = node.PEAK * daylight * (1.0 - clouds * 0.7) if sunny else 0.0
 				generators.append([node, node.output])
 			"wind_turbine":
-				generators.append([node, node.OUTPUT])
+				generators.append([node, node.OUTPUT * (1.0 + (weather.wind if weather else 0.0))])
 			"solar_lamp":
 				lamps.append(node)
 			"planter":
+				if weather and weather.rain > 0.5 and not (is_indoors.is_valid() and is_indoors.call(node.global_position)):
+					node.water_hours = maxf(node.water_hours, node.WATER_HOURS)  # the rain waters it
 				node.grow(game_hours)
 			"rain_barrel":
 				if not (is_indoors.is_valid() and is_indoors.call(node.global_position)):
-					node.add_water(node.PER_HOUR * game_hours)
+					node.add_water(node.PER_HOUR * game_hours * (5.0 if weather and weather.rain > 0.5 else 1.0))
 	for gen in generators:
 		var in_reach := _in_reach(batteries, gen[0].global_position)
 		for battery in in_reach:

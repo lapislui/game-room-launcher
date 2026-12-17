@@ -26,11 +26,13 @@ func info() -> String:
 	for i in contents.size():
 		if not contents.is_empty_slot(i):
 			used += 1
-	return "%s (%d/%d)      [E]  Open" % [title, used, SLOTS]
+	return "%s (%d/%d)      [E]  Open" % [title, used, contents.size()]
 
 
 func use(player: Node) -> void:
 	player.open_container(contents, title)
+	if title == "Starter crate":
+		player.did("open_starter")
 
 
 func pick_up_blocker() -> String:
@@ -41,11 +43,14 @@ func pick_up_blocker() -> String:
 
 
 func get_state() -> Dictionary:
-	return {"contents": contents.to_data(), "title": title}
+	return {"contents": contents.to_data(), "title": title, "slots": contents.size()}
 
 
 func set_state(state: Dictionary) -> void:
 	title = str(state.get("title", title))
+	var slots := clampi(int(state.get("slots", SLOTS)), SLOTS, 27)
+	if slots != contents.size():
+		contents = Inventory.new(slots)
 	var finder: Callable = Placeable.object_finder if Placeable.object_finder.is_valid() \
 		else func(_ref: String) -> Pickable: return null
 	contents.from_data(state.get("contents", []), finder)

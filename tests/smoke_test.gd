@@ -11,6 +11,7 @@ const TEST_LIBRARY := "user://test_games.json"
 const TEST_LIBRARY_2 := "user://test_games_roundtrip.json"
 const TEST_SETTINGS := "user://test_settings.json"
 const TEST_SAVE := "user://test_save.json"
+const TEST_PLANNER := "user://test_planner.json"
 const TEST_SETTINGS_2 := "user://test_settings_roundtrip.json"
 const SCAN_ROOT := "user://scan_test"
 const TEST_COVERS := "user://test_covers"
@@ -35,10 +36,14 @@ func _run() -> void:
 	_main.library_path = TEST_LIBRARY
 	_main.settings_path = TEST_SETTINGS
 	_main.save_path = TEST_SAVE
+	_main.planner_path = TEST_PLANNER
+	if FileAccess.file_exists(TEST_PLANNER):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_PLANNER))
 	_main.load_save_on_start = false
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"  # never touch the real API from tests
 	root.add_child(_main)
+	_main.weather.set_kind("clear", 100000.0, true)  # no surprise rain in the tests
 	_main.game_monitor.auto_poll = false
 	_main.game_monitor.lister = func() -> Array: return _fake_processes
 	_main.game_monitor.closer = func(pids: Array) -> String:
@@ -69,6 +74,7 @@ func _run() -> void:
 	await _check_moves_sleep_and_map()
 	await _check_dream_tidy()
 	await _check_more_moves()
+	await _check_life()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -81,7 +87,7 @@ func _run() -> void:
 	_check_scan_results_flow()
 	await _check_api_key_ui()
 	await _check_big_library()
-	_finish()
+	await _finish()
 
 
 func _frames(count: int) -> void:
@@ -856,7 +862,10 @@ func _fail(message: String) -> void:
 
 
 func _finish() -> void:
-	for path in [TEST_LIBRARY, TEST_LIBRARY_2, TEST_SETTINGS, TEST_SETTINGS_2]:
+	if is_instance_valid(_main):
+		_main.queue_free()  # let the house go before quitting, so nothing's left playing
+		await _frames(10)
+	for path in [TEST_LIBRARY, TEST_LIBRARY_2, TEST_SETTINGS, TEST_SETTINGS_2, TEST_PLANNER]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	_remove_dir(ProjectSettings.globalize_path(SCAN_ROOT))
 	_remove_dir(ProjectSettings.globalize_path(TEST_COVERS))
@@ -1904,6 +1913,373 @@ func _check_more_moves() -> void:
 	await _frames(10)
 
 
+## Your body and third person, zoom and binoculars, photo mode, fishing, goals
+## and the journal, shells and gems, the post (packages, letters, new games),
+## weather, sound, wildlife, townspeople and the planner with its reminders.
+func _check_life() -> void:
+	var main: Node = _main
+	_player.stand_up()
+	_player.input_locked = false
+	var isl: Island = main.world.island
+	var inv: Inventory = _player.inventory
+	main.day_night.paused = true
+	main.day_night.set_hour(12.0)
+	_player.global_position = Vector3(-6.0, isl.height_at(-6.0, 12.0) + 0.05, 12.0)
+	_player.velocity = Vector3.ZERO
+	await _frames(10)
+
+	# Body: a shadow in first person, seen in third.
+	var look: CharacterLook = _player.body_look
+	var mesh := look.find_children("*", "GeometryInstance3D", true, false)[0] as GeometryInstance3D
+	if mesh.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+		_fail("In first person your body should only cast a shadow")
+	_player.set_third_person(true)
+	await _frames(5)
+	if _player.camera.position.z < 1.5 or mesh.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+		_fail("V should put the camera behind you with your body showing (camera z %.2f)" % _player.camera.position.z)
+	_player.cycle_stance()
+	await _frames(40)
+	if look.hips.position.y > 0.7:
+		_fail("Crouching should crouch the body too (hips %.2f)" % look.hips.position.y)
+	_player.cycle_stance()
+	_player.cycle_stance()
+	await _frames(40)
+	_player.set_third_person(false)
+	await _frames(3)
+	if _player.camera.position.length() > 0.05:
+		_fail("Back in first person the camera should be at your eyes")
+
+	# Zoom: middle mouse 2x, binoculars 5x with their mask.
+	inv.add("binoculars", 1)
+	Inventory.move(inv, _slot_of(inv, "binoculars"), inv, 7)
+	_player.select(7)
+	Input.action_press("throw")
+	await _frames(30)
+	if absf(_player.camera.fov - _player.base_fov / 5.0) > 0.5 or not _player.binocular_view or not main._binocular_overlay.visible:
+		_fail("Holding LMB with binoculars should zoom 5x behind the mask (fov %.1f)" % _player.camera.fov)
+	Input.action_release("throw")
+	_player.select(0)
+	Input.action_press("zoom")
+	await _frames(30)
+	if absf(_player.camera.fov - _player.base_fov / 2.0) > 0.5:
+		_fail("Middle mouse should zoom 2x (fov %.1f)" % _player.camera.fov)
+	Input.action_release("zoom")
+	await _frames(30)
+	if absf(_player.camera.fov - _player.base_fov) > 0.5 or main._binocular_overlay.visible:
+		_fail("Letting go should zoom back out")
+
+	# Photo mode: pause, free camera, no HUD, take a picture.
+	main.open_photo_mode()
+	var photo: PhotoMode = main.photo_mode
+	if not photo.active or not get_root().get_tree().paused or main.hud.visible or not photo.camera.current:
+		_fail("P should pause, hide the HUD and switch to the photo camera")
+	var cam_before := photo.camera.global_position
+	Input.action_press("move_forward")
+	await _seconds(0.4)
+	Input.action_release("move_forward")
+	if photo.camera.global_position.distance_to(cam_before) < 0.5:
+		_fail("The photo camera should fly about while the world is paused")
+	var shot: String = await photo.take_photo()
+	if not FileAccess.file_exists(shot) or not main.goals.is_done("photo"):
+		_fail("Taking a photo should save a PNG (%s)" % shot)
+	photo.close()
+	if photo.active or get_root().get_tree().paused or not main.hud.visible or not _player.camera.current:
+		_fail("Leaving photo mode should unpause and bring the HUD back")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(shot))
+
+	# Fishing off the south beach.
+	var beach := Vector3.ZERO
+	for k in 400:
+		var z := 10.0 + Island.RADIUS - 40.0 + k * 0.5
+		if isl.height_at(40.0, z) < Island.SEA_LEVEL + 0.4:
+			beach = Vector3(40.0, isl.height_at(40.0, z - 2.0), z - 2.0)
+			break
+	inv.add("fishing_rod", 1)
+	Inventory.move(inv, _slot_of(inv, "fishing_rod"), inv, 6)
+	_player.select(6)
+	_player.global_position = beach + Vector3(0, 0.05, 0)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = PI  # facing +Z, out to sea
+	_player.head.rotation.x = -0.22
+	await _frames(10)
+	var fishing: Fishing = main.fishing
+	if fishing.water_target() == null:
+		_fail("From the beach, looking out to sea, there should be water to cast into")
+	_player.use_equipped()
+	if fishing.state != "waiting" or not fishing.bobber.visible:
+		_fail("LMB with the rod at the sea should cast")
+	fishing.bite()
+	var fish_before := 0
+	for f: String in ItemDB.FISH + ["old_boot"]:
+		fish_before += inv.count_of(f)
+	_player.use_equipped()
+	var fish_after := 0
+	for f: String in ItemDB.FISH + ["old_boot"]:
+		fish_after += inv.count_of(f)
+	if fish_after != fish_before + 1 or fishing.state != "idle":
+		_fail("LMB when it bites should land a catch")
+	_player.use_equipped()
+	fishing.bite()
+	fishing._timer = 0.0
+	await _frames(3)
+	if fishing.state != "waiting" or not String(main._toast_label.text).contains("got away"):
+		_fail("Too slow and it should get away")
+	fishing.stop("")
+	var night_glow := false
+	for k in 100:
+		if Fishing.pick(false, k / 100.0) == "glowfin":
+			_fail("Glowfin shouldn't bite by day")
+			break
+		night_glow = night_glow or Fishing.pick(true, k / 100.0) == "glowfin"
+	if not night_glow:
+		_fail("Glowfin should bite at night")
+	_player.head.rotation.x = 0.3
+	_player.use_equipped()
+	if fishing.state != "idle":
+		_fail("Casting at the sky shouldn't work")
+
+	# Goals and the journal.
+	var goals: Goals = main.goals
+	for id in ["pocket", "sow", "tomato", "photo"]:
+		if not goals.is_done(id):
+			_fail("The '%s' goal should be done by now" % id)
+	if not goals.is_done("fish") and fish_after > fish_before and inv.count_of("old_boot") == 0:
+		_fail("Catching a fish should count")
+	main.open_journal()
+	if not main.journal_ui.visible or not _player.input_locked:
+		_fail("J should open the journal")
+	main.journal_ui.close()
+
+	# Shells and gems.
+	var shells: Collectibles = main.collectibles
+	if not shells.ready_to_play or shells.spots.size() != Collectibles.TOTAL:
+		_fail("There should be %d shells and gems (%d)" % [Collectibles.TOTAL, shells.spots.size()])
+	else:
+		for k in shells.spots.size():
+			var spot: Vector3 = shells.spots[k]
+			if spot.y < isl.height_at(spot.x, spot.z) - 0.05:
+				_fail("Shell %d is under the ground at %s" % [k, spot])
+		var first: Vector3 = shells.spots[0]
+		_player.global_position = first + Vector3(0, -0.4, 0)
+		_player.velocity = Vector3.ZERO
+		await _frames(15)
+		if not shells.taken.has(0) or shells.count() < 1 or not goals.is_done("shell"):
+			_fail("Walking into a shell should pick it up")
+		var shelf: Node = main.bedroom.get_node_or_null("CollectionShelf")
+		if shelf == null or not String((shelf.get_node("Count") as Label3D).text).begins_with("%d / 30" % shells.count()):
+			_fail("The bedroom shelf should show what you've found")
+	_player.global_position = Vector3(-6.0, isl.height_at(-6.0, 12.0) + 0.05, 12.0)
+	_player.velocity = Vector3.ZERO
+
+	# The post: a morning package and a letter, read in your hand.
+	var post: Post = main.post
+	var box: Node = main.mailbox
+	box.contents.clear()
+	post.letters_sent = 0
+	post.day = 0
+	post.morning()
+	if box.is_empty() or not String(box.get_prompt()).contains("post") or box.flag.rotation.x > 0.1:
+		_fail("The morning post should leave something in the mailbox with the flag up")
+	var letter_slot := _slot_of(box.contents, "letter")
+	if letter_slot < 0:
+		_fail("Day one's post should have a letter")
+	else:
+		InventoryUI.quick_move(box.contents, letter_slot, inv)
+		Inventory.move(inv, _slot_of(inv, "letter"), inv, 5)
+		_player.select(5)
+		_player.use_equipped()
+		if not main.letter_ui.visible or not main.letter_ui._title.text.contains("Welcome"):
+			_fail("LMB with a letter should open it")
+		main.letter_ui.close()
+		if not goals.is_done("letter"):
+			_fail("Reading a letter is a goal")
+	# A game installed since last time arrives by post.
+	var cases := get_root().get_tree().get_nodes_in_group("game_case")
+	var case_node: Pickable = cases[0]
+	var exe: String = case_node.exe_path
+	post.known_games.erase(exe)
+	post.check_games(false)
+	if not post.pending.has(exe) or not Inventory.is_stashed(case_node):
+		_fail("A newly found game's case should wait in the mailbox")
+	var case_slot := -1
+	for i in box.contents.size():
+		var s: Variant = box.contents.get_slot(i)
+		if s != null and s.get("node") == case_node:
+			case_slot = i
+	if case_slot < 0:
+		_fail("The case should be in the mailbox's slots")
+	else:
+		InventoryUI.quick_move(box.contents, case_slot, inv)
+		if post.pending.has(exe) or not goals.is_done("delivery"):
+			_fail("Taking the case out should deliver it")
+		for i in inv.size():
+			var s: Variant = inv.get_slot(i)
+			if s != null and s.get("node") == case_node:
+				inv.set_slot(i, null)
+		Inventory.unstash(case_node, case_node.home_transform.origin)
+		case_node.global_transform = case_node.home_transform
+		case_node.freeze = true
+
+	# Weather: rain waters the garden and fills barrels; fog closes in; panels dim.
+	var weather: Weather = main.weather
+	var planter := Placeable.create("planter")
+	var barrel := Placeable.create("rain_barrel")
+	var panel := Placeable.create("solar_panel")
+	for k in 3:
+		var p: Node3D = [planter, barrel, panel][k]
+		main.placed_root.add_child(p)
+		p.global_position = Vector3(-14.0 + k * 2.0, isl.height_at(-14.0 + k * 2.0, 14.0), 14.0)
+	planter.set_state({"crop": "tomato", "growth": 0.0, "water_hours": 0.0})
+	barrel.set_state({"water": 0.0})
+	weather.set_kind("clear", 6.0, true)
+	main.item_systems.tick(1.0, 1.0)
+	var clear_output: float = panel.output
+	var dry_water: float = barrel.water
+	weather.set_kind("rain", 3.0, true)
+	if weather.rain < 0.99 or main.day_night.overcast < 0.8:
+		_fail("Rain should set in")
+	barrel.set_state({"water": 0.0})
+	main.item_systems.tick(1.0, 1.0)
+	if planter.water_hours <= 0.0 or barrel.water < dry_water * 4.0 or panel.output > clear_output * 0.75:
+		_fail("Rain should water the planter (%.1f), fill the barrel faster (%.2f vs %.2f) and dim the panel (%.2f vs %.2f)" % [planter.water_hours, barrel.water, dry_water, panel.output, clear_output])
+	var sounds: Dictionary = main.soundscape.targets()
+	if sounds["rain"] < 0.5:
+		_fail("You should hear the rain outside")
+	await _frames(2)
+	if not weather._rain_fx.emitting:
+		_fail("Rain should fall round you outside")
+	weather.set_kind("fog", 3.0, true)
+	await _frames(2)
+	if main._env.fog_depth_end > 100.0:
+		_fail("Fog should close the view in (%.0f m)" % main._env.fog_depth_end)
+	for k in 20:
+		if weather.pick_next(k / 20.0) == weather.kind:
+			_fail("The weather shouldn't 'change' to what it already is")
+			break
+	weather.set_kind("clear", 6.0, true)
+	for p: Node in [planter, barrel, panel]:
+		p.free()
+
+	# Sound: birds by day, crickets at night, waves at the beach, music for the time of day.
+	var scape: Soundscape = main.soundscape
+	main.day_night.set_hour(12.0)
+	sounds = scape.targets()
+	if sounds["birds_day"] < 0.3 or sounds["crickets_night"] > 0.01:
+		_fail("By day you should hear birds, not crickets (%s)" % str(sounds))
+	main.day_night.set_hour(23.0)
+	sounds = scape.targets()
+	if sounds["birds_day"] > 0.01 or sounds["crickets_night"] < 0.2:
+		_fail("At night: crickets, no birds (%s)" % str(sounds))
+	_player.global_position = beach + Vector3(0, 0.05, 0)
+	sounds = scape.targets()
+	if sounds["waves"] < 0.5:
+		_fail("Waves should be loud on the beach (%.2f)" % sounds["waves"])
+	_player.global_position = Vector3(0, 0.05, 1.0)
+	main.day_night.set_hour(12.0)
+	sounds = scape.targets()
+	if sounds["birds_day"] > 0.2:
+		_fail("Indoors the birds should be muffled (%.2f)" % sounds["birds_day"])
+	scape.play_next()
+	if not Soundscape.TRACKS["day"].has(scape.current_track()):
+		_fail("At noon the music should be a day track ('%s')" % scape.current_track())
+	scape.set_music_volume(0.0)
+	if not AudioServer.is_bus_mute(AudioServer.get_bus_index(Soundscape.MUSIC_BUS)):
+		_fail("Music at 0 should mute the music")
+	scape.set_music_volume(0.5)
+	scape.stop_all()
+
+	# Wildlife.
+	var life: Wildlife = main.wildlife
+	if life.birds.size() < 12 or life.gulls.size() < 3 or life.rabbits.size() < 4 or life.butterflies.size() < 4:
+		_fail("There should be birds, gulls, rabbits and butterflies")
+	var rabbit: Array = life.rabbits[0]
+	var bunny: Node3D = rabbit[0]
+	_player.global_position = bunny.global_position + Vector3(1.5, 0.3, 0)
+	_player.velocity = Vector3.ZERO
+	var gap_before := Vector2(bunny.global_position.x - _player.global_position.x, bunny.global_position.z - _player.global_position.z).length()
+	await _seconds(1.5)
+	var gap_after := Vector2(bunny.global_position.x - _player.global_position.x, bunny.global_position.z - _player.global_position.z).length()
+	if gap_after < gap_before + 0.8:
+		_fail("A rabbit should bolt when you get close (%.1f -> %.1f m)" % [gap_before, gap_after])
+	main.day_night.set_hour(23.0)
+	await _frames(3)
+	if not life.fireflies.emitting or life.birds[0][0].visible:
+		_fail("At night: fireflies out, birds roosting")
+	main.day_night.set_hour(12.0)
+
+	# Townspeople and the planner.
+	var people: TownPeople = main.town_people
+	if people.people.size() != 6:
+		_fail("Six people should live in town")
+	var asha: Townsperson = people.people[0]
+	_player.global_position = asha.global_position + Vector3(2.0, 0.1, 0)
+	_player.velocity = Vector3.ZERO
+	await _frames(5)
+	asha.use(_player)
+	if not asha._bubble.visible or asha._bubble.text.is_empty() or not goals.is_done("talk"):
+		_fail("E on a townsperson should get a line")
+	var plans: Planner = main.planner
+	var fake_now := {"year": 2026, "month": 12, "day": 17, "hour": 15, "minute": 0, "second": 0, "weekday": 4}
+	plans.clock = func() -> Dictionary: return fake_now.duplicate()
+	plans.items.clear()
+	main.planner_ui.open()
+	main.planner_ui._text.text = "Call mum"
+	main.planner_ui._has_time.button_pressed = true
+	main.planner_ui._hour.value = 15
+	main.planner_ui._minute.value = 5
+	main.planner_ui._alarm.button_pressed = true
+	main.planner_ui._add()
+	main.planner_ui.close()
+	if plans.items.size() != 1 or plans.items[0]["time"] != "15:05" or not goals.is_done("planner"):
+		_fail("The planner should add 'Call mum' at 15:05 (%s)" % str(plans.items))
+	if not asha.next_line().contains("Call mum"):
+		_fail("Townspeople should mention what's next in your planner ('%s')" % asha.next_line())
+	_player.global_position = asha.global_position + Vector3(9.0, 0.1, 0)
+	plans.check()
+	if not main._reminder_panel.visible or not main._reminder_label.text.contains("Coming up"):
+		_fail("Ten minutes before, a heads-up should appear")
+	var messenger: Townsperson = null
+	for person: Townsperson in people.people:
+		if not person.messenger_text.is_empty():
+			messenger = person
+	if messenger == null:
+		_fail("Someone from town should come and tell you")
+	else:
+		await _seconds(4.0)
+		if messenger.global_position.distance_to(_player.global_position) > Townsperson.TALK_RANGE + 0.5 or not messenger._bubble.text.contains("Call mum"):
+			_fail("The messenger should walk up and say it (%.1f m away, '%s')" % [messenger.global_position.distance_to(_player.global_position), messenger._bubble.text])
+	fake_now["minute"] = 5
+	plans.check()
+	if not main.is_alarm_ringing() or not main._reminder_label.text.contains("ALARM"):
+		_fail("At 15:05 the alarm should ring")
+	main.dismiss_alarm(5)
+	if main.is_alarm_ringing() or plans.items[0]["snooze"] != "15:10":
+		_fail("Snoozing should stop it and ring again at 15:10 (%s)" % plans.items[0]["snooze"])
+	fake_now["minute"] = 10
+	plans.check()
+	if not main.is_alarm_ringing():
+		_fail("The snoozed alarm should ring again")
+	main.dismiss_alarm()
+	plans.set_done(int(plans.items[0]["id"]), true)
+	fake_now["minute"] = 11
+	plans.check()
+	if main.is_alarm_ringing() or not plans.next_up().is_empty():
+		_fail("Done items shouldn't ring or be next")
+	var reread := Planner.new()
+	reread.path = TEST_PLANNER
+	reread.load_file()
+	if reread.items.size() != 1 or reread.items[0]["text"] != "Call mum":
+		_fail("The planner should be saved to its own file")
+	reread.free()
+	plans.clock = func() -> Dictionary: return Time.get_datetime_dict_from_system()
+	plans.items.clear()
+	plans.save()
+	_player.global_position = Vector3(0, 0.05, 2.0)
+	_player.velocity = Vector3.ZERO
+	main.day_night.set_hour(17.0)
+	await _frames(5)
+
+
 ## Save and load: change the house, save, build a fresh launcher from the save
 ## and check it all came back; a broken save is ignored; Start over deletes it.
 func _check_save_load() -> void:
@@ -1948,6 +2324,9 @@ func _check_save_load() -> void:
 	car.boot.clear()
 	car.boot.add("repair_kit", 2)
 	_player.select(2)
+	main.weather.set_kind("windy", 5.0, true)
+	main.collectibles.collect(5)
+	main.post.day = 4
 	car.enter(_player)
 	var car_at := car.global_position
 	var mug_at := mug.global_position
@@ -1963,6 +2342,7 @@ func _check_save_load() -> void:
 	_main.library_path = TEST_LIBRARY
 	_main.settings_path = TEST_SETTINGS
 	_main.save_path = TEST_SAVE
+	_main.planner_path = TEST_PLANNER
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"
 	_main.scan_on_startup = false
@@ -2011,6 +2391,11 @@ func _check_save_load() -> void:
 		_fail("The (emptied) starter crate should still be in the garage")
 	if absf(loaded_car.condition - 0.4) > 0.01 or loaded_car.boot.count_of("repair_kit") != 2:
 		_fail("The car's condition and boot should come back")
+	await _frames(5)  # shells and gems are placed a couple of physics frames in
+	if loaded.weather.kind != "windy" or not loaded.collectibles.taken.has(5) or loaded.post.day != 4 or not loaded.goals.is_done("photo"):
+		_fail("Weather, found shells, the post and goals should come back (%s, %s, %d, %s)" % [loaded.weather.kind, loaded.collectibles.taken.has(5), loaded.post.day, loaded.goals.is_done("photo")])
+	if loaded.collectibles.ready_to_play and loaded.collectibles._pieces[5].visible:
+		_fail("A shell you found shouldn't be back in the world")
 	loaded_car.try_exit()
 
 	# A broken save is ignored, with a message.

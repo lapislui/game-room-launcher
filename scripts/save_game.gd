@@ -120,6 +120,11 @@ func collect(main: Node) -> Dictionary:
 			"condition": car.condition,
 			"boot": car.boot.to_data(),
 		}
+	if main.get("weather"):
+		data["weather"] = main.weather.get_state()
+		data["goals"] = main.goals.get_state()
+		data["collectibles"] = main.collectibles.get_state()
+		data["post"] = main.post.get_state()
 	data["inventory"] = player.inventory.to_data()
 	data["selected"] = player.selected
 	var placed := []
@@ -240,6 +245,15 @@ func apply(main: Node, data: Dictionary) -> void:
 		main.player.inventory.from_data(inv if inv is Array else [], find_object)
 		main.player.select(clampi(int(data.get("selected", 0)), 0, 8))
 	Placeable.object_finder = Callable()
+	if main.get("weather"):
+		if data.get("weather") is Dictionary:
+			main.weather.set_state(data["weather"])
+		if data.get("goals") is Dictionary:
+			main.goals.set_state(data["goals"])
+		if data.get("collectibles") is Array:
+			main.collectibles.set_state(data["collectibles"])
+		if data.get("post") is Dictionary:
+			main.post.set_state(data["post"])
 
 	var p: Dictionary = data.get("player", {})
 	var player: Node3D = main.player

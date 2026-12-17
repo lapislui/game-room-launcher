@@ -1,5 +1,7 @@
 # Credits
 
+The music in `assets/music/` and the ambient sounds in `assets/ambient/` (birds, crickets, waves, wind, rain) were generated for this project from scratch, in code: no samples and no existing tunes. They're released under CC0 like the rest.
+
 The item icons in `assets/icons/` were drawn for this project (in code, with cairo) and are released under CC0 like the rest. All items, names and art are original.
 
 Every texture and model in `assets/` comes from [Poly Haven](https://polyhaven.com) and is released under [CC0](https://polyhaven.com/license) (public domain). No attribution is required; they're listed here anyway, with thanks.

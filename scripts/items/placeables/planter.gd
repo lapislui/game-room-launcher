@@ -91,6 +91,7 @@ func use(player: Node) -> void:
 		return
 	var produce: int = HARVEST.get(crop, 1)
 	var left: int = player.give(crop, produce)
+	player.did("harvest:" + crop)
 	player.give(ItemDB.CROP_SEEDS[crop], 2)
 	if left < produce:
 		player.toast("Harvested %d %s." % [produce - left, ItemDB.display_name(crop).to_lower()])
