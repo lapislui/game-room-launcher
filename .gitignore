@@ -3,7 +3,7 @@
 *.import
 
 # Builds
-build/
+/build/
 *.exe
 *.pck
 
