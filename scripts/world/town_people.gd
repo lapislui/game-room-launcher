@@ -1,7 +1,11 @@
 class_name TownPeople
 extends Node3D
 ## Six people who live in town, each with their own look and things to say.
-## At night most of them go home (only the night owls stay out).
+## At night most of them go home (only the night owls stay out), unless
+## they're out bringing you a reminder.
+##
+## Also plans their walks across the island: along the road, through the
+## yard gate, and round the house rather than through it.
 
 const PEOPLE := [
 	["Asha", 1, [Color(0.62, 0.42, 0.3), Color(0.95, 0.5, 0.25), Color(0.25, 0.25, 0.35), Color(0.08, 0.06, 0.05)], true,
@@ -18,8 +22,17 @@ const PEOPLE := [
 		["Been on this island sixty years. Never seen it this busy.", "There's a shell under one of these benches, I'd bet my hat on it.", "Fog rolls in some days. Thick as soup.", "Get some sleep, young one. The bed does wonders."]],
 ]
 
+## Where a messenger stands to knock: on the porch, outside the front door.
+const DOOR_POINT := Vector2(HouseExterior.FRONT_DOOR_X, HouseExterior.GAME_Z1 + 1.4)
+## The house and garage, with a margin: routes go round this.
+const HOUSE_BLOCK := Rect2(-5.9, -5.4, 24.7, 11.0)
+const WEST_SIDE := -7.5
+const EAST_SIDE := 20.6
+
 var main: Node
 var people: Array[Townsperson] = []
+var gate_out := Vector2(HouseExterior.GATE_X, HouseExterior.FENCE.position.y + HouseExterior.FENCE.size.y + 1.5)
+var gate_in := Vector2(HouseExterior.GATE_X, HouseExterior.FENCE.position.y + HouseExterior.FENCE.size.y - 1.5)
 
 
 func _init(owner_main: Node) -> void:
@@ -52,7 +65,7 @@ func _process(_delta: float) -> void:
 		return
 	var night: bool = main.day_night.hour >= 21.5 or main.day_night.hour < 6.5
 	for person in people:
-		var out := not night or bool(person.get_meta("night_owl"))
+		var out := not night or bool(person.get_meta("night_owl")) or person.on_duty()
 		if person.visible != out:
 			person.visible = out
 			person.process_mode = Node.PROCESS_MODE_INHERIT if out else Node.PROCESS_MODE_DISABLED
@@ -71,3 +84,147 @@ func nearest(reach: float) -> Townsperson:
 			best_d = d
 			best = person
 	return best
+
+
+## Who brings this planner item: the person picked for it, or (if none was
+## picked, or they're already busy) whoever can get to you quickest, out and
+## about first. Null if everyone's busy.
+func pick(item: Dictionary) -> Townsperson:
+	var who := str(item.get("who", ""))
+	for person in people:
+		if person.person_name == who and not person.busy():
+			return person
+	var goal := player_goal()
+	var best: Townsperson = null
+	var best_score := INF
+	for person in people:
+		if person.busy():
+			continue
+		var score := route_length(_flat(person.global_position), goal) + (0.0 if person.visible else 1000.0)
+		if score < best_score:
+			best_score = score
+			best = person
+	return best
+
+
+## Seconds the messenger for this item needs to reach you, or -1.
+func travel_seconds(item: Dictionary) -> float:
+	var person := pick(item)
+	if person == null:
+		return -1.0
+	return route_length(_flat(person.global_position), player_goal()) / Townsperson.HURRY_SPEED
+
+
+## The planner says it's time to set off.
+func send(item: Dictionary) -> void:
+	var person := pick(item)
+	if person:
+		person.send(item)
+
+
+## Where a messenger heads for: you, or the front door if you're indoors.
+func player_goal() -> Vector2:
+	if main.is_indoors(main.player.global_position):
+		return DOOR_POINT
+	return _flat(main.player.global_position)
+
+
+## A walk from `from` to `to` (the points after `from`, ending at `to`).
+func route(from: Vector2, to: Vector2) -> Array[Vector2]:
+	var plot: Rect2 = HouseExterior.FENCE
+	var from_in := plot.has_point(from)
+	var to_in := plot.has_point(to)
+	var points: Array[Vector2] = []
+	if from_in and to_in:
+		points = _yard_path(from, to)
+	elif from_in:
+		points = _yard_path(from, gate_in)
+		points.append(gate_out)
+		points.append_array(_outside_path(gate_out, to))
+	elif to_in:
+		points = _outside_path(from, gate_out)
+		points.append(gate_in)
+		points.append_array(_yard_path(gate_in, to))
+	else:
+		points = _outside_path(from, to)
+	return points
+
+
+func route_length(from: Vector2, to: Vector2) -> float:
+	var total := 0.0
+	var at := from
+	for point in route(from, to):
+		total += at.distance_to(point)
+		at = point
+	return total
+
+
+## Inside the fence: straight, or round the west or east end of the house.
+func _yard_path(from: Vector2, to: Vector2) -> Array[Vector2]:
+	if not _crosses(from, to, HOUSE_BLOCK):
+		return [to]
+	var best: Array[Vector2] = []
+	var best_length := INF
+	for side_x in [WEST_SIDE, EAST_SIDE]:
+		var a := Vector2(side_x, _side_z(from))
+		var b := Vector2(side_x, _side_z(to))
+		var length := from.distance_to(a) + a.distance_to(b) + b.distance_to(to)
+		if length < best_length:
+			best_length = length
+			best = [a, b, to]
+	return best
+
+
+func _side_z(point: Vector2) -> float:
+	if point.y >= HOUSE_BLOCK.get_center().y:
+		return HOUSE_BLOCK.end.y + 0.8
+	return HOUSE_BLOCK.position.y - 0.8
+
+
+func _crosses(from: Vector2, to: Vector2, box: Rect2) -> bool:
+	for k in range(1, 40):
+		if box.has_point(from.lerp(to, k / 40.0)):
+			return true
+	return false
+
+
+## Outside the fence: along the road when that isn't a big detour.
+func _outside_path(from: Vector2, to: Vector2) -> Array[Vector2]:
+	var straight := from.distance_to(to)
+	if straight < 30.0:
+		return [to]
+	var a := _on_road(from)
+	var b := _on_road(to)
+	var points: Array[Vector2] = [a[1]]
+	var ia: int = a[0]
+	var ib: int = b[0]
+	if ia < ib:
+		for k in range(ia + 1, ib + 1):
+			points.append(Island.ROAD[k])
+	elif ia > ib:
+		for k in range(ia, ib, -1):
+			points.append(Island.ROAD[k])
+	points.append(b[1])
+	points.append(to)
+	var length := from.distance_to(points[0])
+	for k in range(1, points.size()):
+		length += points[k - 1].distance_to(points[k])
+	if length > straight * 1.6:
+		return [to]
+	return points
+
+
+## [segment index, nearest point] on the road.
+func _on_road(point: Vector2) -> Array:
+	var best := [0, Island.ROAD[0]]
+	var best_d := INF
+	for k in Island.ROAD.size() - 1:
+		var p := Geometry2D.get_closest_point_to_segment(point, Island.ROAD[k], Island.ROAD[k + 1])
+		if p.distance_to(point) < best_d:
+			best_d = p.distance_to(point)
+			best = [k, p]
+	return best
+
+
+static func _flat(v: Vector3) -> Vector2:
+	return Vector2(v.x, v.z)

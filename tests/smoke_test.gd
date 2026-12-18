@@ -2230,29 +2230,56 @@ func _check_life() -> void:
 	main.planner_ui._hour.value = 15
 	main.planner_ui._minute.value = 5
 	main.planner_ui._alarm.button_pressed = true
+	main.planner_ui._who.selected = 3  # Meera
 	main.planner_ui._add()
 	main.planner_ui.close()
-	if plans.items.size() != 1 or plans.items[0]["time"] != "15:05" or not goals.is_done("planner"):
-		_fail("The planner should add 'Call mum' at 15:05 (%s)" % str(plans.items))
+	if plans.items.size() != 1 or plans.items[0]["time"] != "15:05" or plans.items[0]["who"] != "Meera" or not goals.is_done("planner"):
+		_fail("The planner should add 'Call mum' at 15:05, brought by Meera (%s)" % str(plans.items))
 	if not asha.next_line().contains("Call mum"):
 		_fail("Townspeople should mention what's next in your planner ('%s')" % asha.next_line())
-	_player.global_position = asha.global_position + Vector3(9.0, 0.1, 0)
+	var meera: Townsperson = people.people[2]
+	_player.global_position = meera.global_position + Vector3(16.0, 0.1, 0)
+	_player.velocity = Vector3.ZERO
 	plans.check()
 	if not main._reminder_panel.visible or not main._reminder_label.text.contains("Coming up"):
 		_fail("Ten minutes before, a heads-up should appear")
-	var messenger: Townsperson = null
-	for person: Townsperson in people.people:
-		if not person.messenger_text.is_empty():
-			messenger = person
-	if messenger == null:
-		_fail("Someone from town should come and tell you")
-	else:
-		for k in 30:  # they hurry over at about 3 m/s
-			await _seconds(0.5)
-			if messenger._bubble.text.contains("Call mum"):
-				break
-		if messenger.global_position.distance_to(_player.global_position) > Townsperson.TALK_RANGE + 0.5 or not messenger._bubble.text.contains("Call mum"):
-			_fail("The messenger should walk up and say it (%.1f m away, '%s')" % [messenger.global_position.distance_to(_player.global_position), messenger._bubble.text])
+	if meera.state != "wander":
+		_fail("Meera shouldn't set off five minutes early for a 16 m walk")
+	# Routes: along the road, in through the gate, round the house.
+	var to_door := people.route(Vector2(130, 26), TownPeople.DOOR_POINT)
+	if not to_door.has(people.gate_out) or not to_door.has(people.gate_in) or people.route_length(Vector2(130, 26), TownPeople.DOOR_POINT) < 130.0:
+		_fail("From town to the front door should go along the road and through the gate (%s)" % str(to_door))
+	var round_back := people.route(TownPeople.DOOR_POINT, Vector2(0, -9))
+	var at := TownPeople.DOOR_POINT
+	for point in round_back:
+		if people._crosses(at, point, TownPeople.HOUSE_BLOCK):
+			_fail("Routes in the yard should go round the house, not through it (%s)" % str(round_back))
+		at = point
+	fake_now["minute"] = 4
+	fake_now["second"] = 40
+	plans.check()
+	if meera.state != "fetch":
+		_fail("Twenty seconds before, Meera should set off (state %s)" % meera.state)
+	var shouted := false
+	for k in 40:
+		await _seconds(0.25)
+		shouted = shouted or meera._bubble.text.begins_with("Hey")
+		if meera.state == "stay":
+			break
+	if not shouted or meera.state != "stay" or not meera._bubble.text.contains("Call mum") \
+			or meera.global_position.distance_to(_player.global_position) > Townsperson.TALK_RANGE + 0.5:
+		_fail("Meera should call out, then come up and tell you (shouted %s, %s, %.1f m, '%s')" % [shouted, meera.state, meera.global_position.distance_to(_player.global_position), meera._bubble.text])
+	_player.global_position += Vector3(10.0, 0, 0)  # walk off
+	for k in 40:
+		await _seconds(0.25)
+		if meera._bubble.text.begins_with("Don't forget"):
+			break
+	var gap := Vector2(meera.global_position.x - _player.global_position.x, meera.global_position.z - _player.global_position.z).length()
+	if not meera._bubble.text.begins_with("Don't forget") or gap > Townsperson.TALK_RANGE + 0.5:
+		_fail("Walk off and Meera should follow and say it again (%.1f m, you at %s, '%s')" % [gap, str(_player.global_position), meera._bubble.text])
+	meera.use(_player)
+	if meera.state != "return":
+		_fail("Saying thanks should send Meera back to town")
 	fake_now["minute"] = 5
 	plans.check()
 	if not main.is_alarm_ringing() or not main._reminder_label.text.contains("ALARM"):
@@ -2276,6 +2303,40 @@ func _check_life() -> void:
 	if reread.items.size() != 1 or reread.items[0]["text"] != "Call mum":
 		_fail("The planner should be saved to its own file")
 	reread.free()
+	# At night, indoors: Ravi (who'd be home by now) comes and knocks.
+	main.day_night.set_hour(23.0)
+	await _frames(3)
+	var ravi: Townsperson = people.people[1]
+	if ravi.visible:
+		_fail("Ravi goes home at night")
+	ravi.global_position = Vector3(HouseExterior.GATE_X - 4.0, 0.0, 24.0)
+	plans.items.clear()
+	plans.add("Feed the cat", "15:30", "once", false, "Ravi")
+	_player.global_position = Vector3(0, 0.05, 2.0)
+	_player.velocity = Vector3.ZERO
+	await _frames(3)
+	fake_now["minute"] = 29
+	fake_now["second"] = 50
+	plans.check()
+	await _frames(3)
+	if ravi.state != "fetch" or not ravi.visible:
+		_fail("Ravi should come out at night to bring a reminder (%s, visible %s)" % [ravi.state, ravi.visible])
+	for k in 60:
+		await _seconds(0.25)
+		if ravi.state == "knock":
+			break
+	if ravi.state != "knock" or not ravi._bubble.text.begins_with("Knock knock") \
+			or Vector2(ravi.global_position.x, ravi.global_position.z).distance_to(TownPeople.DOOR_POINT) > 0.8:
+		_fail("You're indoors: Ravi should knock at the front door (%s, '%s')" % [ravi.state, ravi._bubble.text])
+	_player.global_position = Vector3(HouseExterior.FRONT_DOOR_X + 2.5, 0.05, HouseExterior.GAME_Z1 + 3.5)  # step out
+	for k in 30:
+		await _seconds(0.25)
+		if ravi.state == "stay":
+			break
+	if ravi.state != "stay" or not ravi._bubble.text.contains("Feed the cat"):
+		_fail("Step outside and Ravi should come over and tell you (%s, '%s')" % [ravi.state, ravi._bubble.text])
+	ravi.use(_player)
+	main.day_night.set_hour(12.0)
 	plans.clock = func() -> Dictionary: return Time.get_datetime_dict_from_system()
 	plans.items.clear()
 	plans.save()

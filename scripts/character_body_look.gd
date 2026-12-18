@@ -95,7 +95,8 @@ func set_layers(layer: int) -> void:
 
 
 ## pose: "stand", "walk", "crouch", "crawl", "swim", "glide", "climb", "sit",
-## "slide", "fall". speed in m/s drives the stride. look_pitch tilts the head.
+## "slide", "fall", "wave" (right hand up, waving), "knock" (rapping on a
+## door in front). speed in m/s drives the stride. look_pitch tilts the head.
 ## Angles below: leg and arm + means forward, knee and elbow + means bent.
 func animate(delta: float, pose: String, speed: float, look_pitch := 0.0, lean := 0.0) -> void:
 	_phase += delta * clampf(speed, 0.0, 9.0) * 2.4
@@ -169,6 +170,15 @@ func animate(delta: float, pose: String, speed: float, look_pitch := 0.0, lean :
 			knee = [0.5, 0.2]
 			arm = [0.8, 1.2]
 			arm_z = [-0.6, 0.6]
+		"wave":  # right arm up, hand swinging side to side
+			var wag := sin(Time.get_ticks_msec() * 0.012)
+			arm = [0.2, 2.7]
+			arm_z = [-0.08, 0.25 + wag * 0.3]
+			elbow = [0.2, 0.35 + wag * 0.25]
+		"knock":  # right forearm rapping forward
+			var rap := absf(sin(Time.get_ticks_msec() * 0.014))
+			arm = [0.1, 1.15]
+			elbow = [0.2, 0.9 + rap * 0.7]
 		_:  # standing, breathing
 			arm_z = [-0.06 - sin(Time.get_ticks_msec() * 0.0015) * 0.02, 0.06 + sin(Time.get_ticks_msec() * 0.0015) * 0.02]
 	var k := minf(1.0, delta * 12.0)

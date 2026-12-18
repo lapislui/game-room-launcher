@@ -3,12 +3,22 @@ extends AnimatableBody3D
 ## Someone who lives in town. They stroll between spots on the pavements and
 ## the market, stop for a bit, and turn to face you when you come close.
 ## E: they say something (a speech bubble over their head): a friendly line,
-## a hint, or what's next in your planner. When a reminder is due and you're
-## nearby, one of them comes over to tell you.
+## a hint, or what's next in your planner.
+##
+## Reminders: when the planner sends them, they set off (along the road and
+## through the yard gate, not through walls) to reach you on time. They call
+## out and wave when they spot you, tell you when they get to you, and follow
+## you if you walk off, repeating it, before heading back to town. If you're
+## indoors they knock on the front door and call it through, then wait a
+## little in case you come out.
 
 const WALK_SPEED := 1.3
-const HURRY_SPEED := 3.2
+const HURRY_SPEED := 3.6  # a light jog
 const TALK_RANGE := 3.0
+const SHOUT_RANGE := 28.0  # close enough to call out to you
+const STAY_TIME := 20.0  # how long they hang about after telling you
+const DOOR_WAIT := 25.0  # how long they wait at the door
+const GIVE_UP := 240.0  # seconds chasing you (say you drove off) before giving up
 
 var person_name := ""
 var lines: Array = []
@@ -23,8 +33,23 @@ var _bubble: Label3D
 var _bubble_time := 0.0
 var _heading := 0.0
 var _speed := 0.0
-## Hurrying over to you with a reminder.
-var messenger_text := ""
+## The planner item they're bringing you, or {}.
+var job: Dictionary = {}
+## "wander", "fetch" (on the way to you), "knock" (at the front door),
+## "stay" (with you, after telling you) or "return" (walking back to town).
+var state := "wander"
+var _route: Array[Vector2] = []
+var _route_goal := Vector2(INF, INF)
+var _repath := 0.0
+var _shout_cool := 0.0
+var _pose := ""
+var _pose_time := 0.0
+var _job_time := 0.0
+var _stay := 0.0
+var _repeats := 0
+var _wandered_off := false
+var _knocks := 0
+var _at_shore := false
 
 
 func setup(who: String, said: Array, colours: Array, hair_style: int, walk_spots: Array[Vector2], owner_main: Node) -> void:
@@ -45,7 +70,8 @@ func setup(who: String, said: Array, colours: Array, hair_style: int, walk_spots
 	shape.position.y = 0.875
 	add_child(shape)
 	_bubble = Label3D.new()
-	_bubble.position.y = 2.15
+	_bubble.position.y = 2.1
+	_bubble.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM  # long lines grow upwards, clear of the name tag
 	_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_bubble.font_size = 34
 	_bubble.pixel_size = 0.0045
@@ -75,12 +101,56 @@ func _ready() -> void:
 
 
 func get_prompt() -> String:
+	if state == "stay" or state == "knock":
+		return "[E]  Got it, thanks %s" % person_name
 	return "[E]  Talk to %s" % person_name
 
 
 func use(player: Node) -> void:
-	say(next_line())
+	match state:
+		"fetch":
+			_tell("")
+		"stay", "knock":
+			say("Right, I'll leave you to it. See you!", 4.0)
+			_go_back()
+		_:
+			say(next_line())
 	player.did("talk")
+
+
+## Bringing a reminder right now (or waiting with you after)?
+func busy() -> bool:
+	return state == "fetch" or state == "knock" or state == "stay"
+
+
+## Out on an errand, including the walk back (stays out even at night).
+func on_duty() -> bool:
+	return state != "wander"
+
+
+## Set off to bring you this planner item.
+func send(item: Dictionary) -> void:
+	job = item
+	state = "fetch"
+	_route.clear()
+	_route_goal = Vector2(INF, INF)
+	_job_time = 0.0
+	_shout_cool = 0.0
+	_pose_time = 0.0
+	_wait = 0.0
+
+
+## The reminder in words, worked out now (so it's right when they arrive).
+func reminder_words() -> String:
+	var what := str(job.get("text", ""))
+	if job.is_empty() or main.planner == null:
+		return what
+	var left: int = main.planner.seconds_until(job)
+	if left > 90:
+		return "%s in %s, at %s." % [what, _in_words(ceili(left / 60.0)), job["time"]]
+	if left > -60:
+		return "It's time: %s!" % what
+	return "%s was at %s. You're running late!" % [what, job["time"]]
 
 
 ## A line to say: your next plan if there is one soon, otherwise their own lines.
@@ -115,11 +185,6 @@ func say(text: String, seconds := 6.0) -> void:
 	Sfx.play_at(self, "click", -10.0, 1.8)
 
 
-## Come over to the player and tell them.
-func deliver(text: String) -> void:
-	messenger_text = text
-
-
 func _physics_process(delta: float) -> void:
 	var player: Node3D = main.player
 	var me := Vector2(global_position.x, global_position.z)
@@ -128,14 +193,34 @@ func _physics_process(delta: float) -> void:
 		_bubble_time -= delta
 		if _bubble_time <= 0.0:
 			_bubble.visible = false
+	_shout_cool -= delta
+	_pose_time -= delta
 	var moving := false
-	if not messenger_text.is_empty():
-		if me.distance_to(you) > TALK_RANGE - 0.6:
-			moving = _walk_towards(you, HURRY_SPEED, delta)
-		else:
-			say(messenger_text, 9.0)
-			messenger_text = ""
-	elif me.distance_to(you) < TALK_RANGE:
+	match state:
+		"fetch":
+			moving = _fetch(me, you, delta)
+		"knock":
+			_at_door(delta)
+		"stay":
+			moving = _stay_with(me, you, delta)
+		"return":
+			moving = _follow_route(_target, WALK_SPEED * 1.3, delta)
+			if me.distance_to(_target) < 0.6:
+				state = "wander"
+				_wait = randf_range(2.0, 5.0)
+		_:
+			moving = _wander(me, you, delta)
+	var ground := island.height_at(global_position.x, global_position.z)
+	if absf(global_position.z - Town.ROAD_Z) > Island.ROAD_HALF_WIDTH and global_position.x > 90.0:
+		ground = maxf(ground, Island.FLAT + 0.13)  # up on the pavement
+	global_position.y = lerpf(global_position.y, ground, minf(1.0, delta * 10.0))
+	rotation.y = _heading
+	var pose := _pose if _pose_time > 0.0 else ("walk" if moving else "stand")
+	look.animate(delta, pose, _speed if moving else 0.0)
+
+
+func _wander(me: Vector2, you: Vector2, delta: float) -> bool:
+	if me.distance_to(you) < TALK_RANGE:
 		_face(you - me, delta)  # stop and look at you
 	elif _wait > 0.0:
 		_wait -= delta
@@ -143,22 +228,147 @@ func _physics_process(delta: float) -> void:
 		_wait = randf_range(2.0, 7.0)
 		_target = spots[randi() % spots.size()]
 	else:
-		moving = _walk_towards(_target, WALK_SPEED, delta)
-	var ground := island.height_at(global_position.x, global_position.z)
-	if absf(global_position.z - Town.ROAD_Z) > Island.ROAD_HALF_WIDTH and global_position.x > 90.0:
-		ground = maxf(ground, Island.FLAT + 0.13)  # up on the pavement
-	global_position.y = lerpf(global_position.y, ground, minf(1.0, delta * 10.0))
-	rotation.y = _heading
-	look.animate(delta, "walk" if moving else "stand", _speed if moving else 0.0)
+		return _walk_towards(_target, WALK_SPEED, delta)
+	return false
+
+
+## On the way to you: call out when they spot you, tell you when they get
+## there, knock if you're indoors.
+func _fetch(me: Vector2, you: Vector2, delta: float) -> bool:
+	_job_time += delta
+	if _job_time > GIVE_UP:
+		main.show_toast("%s couldn't catch up with you. Reminder: %s" % [person_name, Planner.describe(job)])
+		_go_back()
+		return false
+	var indoors: bool = main.is_indoors(main.player.global_position)
+	var distance := me.distance_to(you)
+	if not indoors and distance <= TALK_RANGE - 0.6:
+		_tell("There you are! ")
+		return false
+	if indoors and me.distance_to(TownPeople.DOOR_POINT) < 0.6:
+		state = "knock"
+		_stay = DOOR_WAIT
+		_knocks = 0
+		_knock()
+		return false
+	if not indoors and _at_shore and distance < SHOUT_RANGE * 1.6:
+		_tell("Hey! Out there! ")  # you're swimming: they shout it from the beach
+		return false
+	if not indoors and distance < SHOUT_RANGE and distance > TALK_RANGE + 2.0 and _shout_cool <= 0.0:
+		_shout()
+	if _pose_time > 0.0:  # stop for a moment to wave
+		_face(you - me, delta)
+		return false
+	return _follow_route(TownPeople.DOOR_POINT if indoors else you, HURRY_SPEED, delta)
+
+
+func _shout() -> void:
+	say(["Hey! Over here!", "Hey, wait up!", "Hey! Got a second?"][randi() % 3], 2.5)
+	Sfx.play_at(self, "hey", 0.0)
+	_pose = "wave"
+	_pose_time = 1.6
+	_shout_cool = 14.0
+	main.show_toast("%s is calling you." % person_name)
+
+
+func _tell(greeting: String) -> void:
+	var words := reminder_words()
+	say(greeting + words, 9.0)
+	main.show_toast("%s: %s" % [person_name, words])
+	state = "stay"
+	_stay = STAY_TIME
+	_repeats = 0
+	_wandered_off = false
+
+
+func _knock() -> void:
+	_knocks += 1
+	Sfx.play_at(self, "knock", 3.0)
+	_pose = "knock"
+	_pose_time = 1.0
+	var words := reminder_words()
+	say("Knock knock, it's %s! %s" % [person_name, words], 9.0)
+	main.show_toast("Knock knock: %s is at the front door. \"%s\"" % [person_name, words])
+
+
+## At the front door: knock again once, and come round if you step outside.
+func _at_door(delta: float) -> void:
+	_face(Vector2(0, -1), delta)  # the door is north of the porch
+	if not main.is_indoors(main.player.global_position):
+		state = "fetch"  # you came out: walk over and tell you
+		_job_time = minf(_job_time, GIVE_UP - 60.0)
+		return
+	_stay -= delta
+	if _knocks == 1 and _stay < DOOR_WAIT - 12.0:
+		_knock()
+	if _stay <= 0.0:
+		_go_back()
+
+
+## After telling you: hang about, follow you if you walk off and say it again.
+func _stay_with(me: Vector2, you: Vector2, delta: float) -> bool:
+	_stay -= delta
+	var distance := me.distance_to(you)
+	if main.is_indoors(main.player.global_position) or distance > 45.0:
+		_go_back()
+		return false
+	if distance > 6.0:
+		_wandered_off = true
+	if _wandered_off:
+		if distance > TALK_RANGE - 0.4:
+			return _walk_towards(you, HURRY_SPEED, delta)
+		_wandered_off = false
+		_repeats += 1
+		say("Don't forget: " + reminder_words(), 6.0)
+		_stay = maxf(_stay, 8.0)
+		return false
+	if _stay <= 0.0 or (_repeats >= 2 and _bubble_time <= 0.0):
+		say("Right, I'll be off. Bye!", 3.0)
+		_go_back()
+		return false
+	_face(you - me, delta)
+	return false
+
+
+func _go_back() -> void:
+	state = "return"
+	job = {}
+	_route.clear()
+	_route_goal = Vector2(INF, INF)
+	_target = spots[randi() % spots.size()]
+
+
+## Walk the planned route to `goal` (re-planned every couple of seconds or
+## when the goal moves, since you don't stand still).
+func _follow_route(goal: Vector2, speed: float, delta: float) -> bool:
+	var me := Vector2(global_position.x, global_position.z)
+	_repath -= delta
+	if _repath <= 0.0 or goal.distance_to(_route_goal) > 6.0:
+		_route = main.town_people.route(me, goal)
+		_route_goal = goal
+		_repath = 2.0
+	if not _route.is_empty():
+		_route[_route.size() - 1] = goal
+	while not _route.is_empty() and me.distance_to(_route[0]) < 0.4:
+		_route.pop_front()
+	if _route.is_empty():
+		return false
+	return _walk_towards(_route[0], speed, delta)
 
 
 func _walk_towards(goal: Vector2, speed: float, delta: float) -> bool:
 	var me := Vector2(global_position.x, global_position.z)
 	var step := goal - me
+	_at_shore = false
 	if step.length() < 0.05:
 		return false
 	_speed = speed
 	var move := step.normalized() * minf(step.length(), speed * delta)
+	var ahead := me + step.normalized() * 0.6
+	if island.height_at(ahead.x, ahead.y) < Island.SEA_LEVEL + 0.3:
+		_at_shore = true  # they don't swim
+		_face(step, delta)
+		return false
 	global_position += Vector3(move.x, 0, move.y)
 	_face(step, delta)
 	return true

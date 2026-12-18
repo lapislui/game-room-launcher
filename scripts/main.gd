@@ -1264,6 +1264,8 @@ func _build_life() -> void:
 	town_people = TownPeople.new(self)
 	world.add_child(town_people)
 	town_people.build()
+	planner.travel_seconds = town_people.travel_seconds
+	planner.send_messenger.connect(town_people.send)
 	fishing = Fishing.new(self)
 	add_child(fishing)
 	player.fishing_requested.connect(fishing.use)
@@ -1353,7 +1355,7 @@ func _any_window_open() -> bool:
 
 
 ## A reminder from the planner: a banner (an alarm keeps ringing until
-## dismissed), and if someone from town is about, they come and tell you.
+## dismissed). Someone from town also comes in person (planner.send_messenger).
 func _on_reminder(item: Dictionary, soon: bool) -> void:
 	var text := Planner.describe(item)
 	if soon:
@@ -1371,9 +1373,6 @@ func _on_reminder(item: Dictionary, soon: bool) -> void:
 		get_tree().create_timer(10.0).timeout.connect(func() -> void:
 			if _reminder_label.text == shown and _alarm_item.is_empty():
 				_reminder_panel.visible = false)
-	var messenger := town_people.nearest(70.0)
-	if messenger:
-		messenger.deliver(("Hey! In %d minutes: %s." if soon else "Hey! It's time: %s.") % ([Planner.HEADS_UP, text] if soon else [text]))
 
 
 func _ring_alarm(delta: float) -> void:

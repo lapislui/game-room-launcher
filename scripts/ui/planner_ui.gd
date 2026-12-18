@@ -1,8 +1,8 @@
 class_name PlannerUI
 extends PanelUI
 ## N: the planner window. Your list (tick to mark done, x to delete), and a
-## row to add a new item: what, an optional time, repeat, and whether it
-## should ring like an alarm.
+## row to add a new item: what, an optional time, repeat, whether it should
+## ring like an alarm, and who from town comes to tell you.
 
 var planner: Planner
 var _list: VBoxContainer
@@ -12,6 +12,7 @@ var _hour: SpinBox
 var _minute: SpinBox
 var _repeat: OptionButton
 var _alarm: CheckBox
+var _who: OptionButton
 var _next: Label
 
 
@@ -65,6 +66,17 @@ func setup(owner_player: Node, plans: Planner) -> void:
 	add_button.text = "Add"
 	add_button.pressed.connect(_add)
 	row.add_child(add_button)
+	var who_row := HBoxContainer.new()
+	who_row.add_theme_constant_override("separation", 10)
+	box.add_child(who_row)
+	var who_label := Label.new()
+	who_label.text = "Who comes to tell you:"
+	who_row.add_child(who_label)
+	_who = OptionButton.new()
+	_who.add_item("Whoever is nearest")
+	for person: Array in TownPeople.PEOPLE:
+		_who.add_item(str(person[0]))
+	who_row.add_child(_who)
 	var hint := Label.new()
 	hint.text = "Reminders use your computer's clock. [N] or [Esc] closes."
 	hint.modulate = Color(1, 1, 1, 0.6)
@@ -96,7 +108,8 @@ func _add() -> void:
 		return
 	var time_text := "%02d:%02d" % [int(_hour.value), int(_minute.value)] if _has_time.button_pressed else ""
 	var repeat: String = ["once", "daily", "weekdays"][maxi(0, _repeat.selected)]
-	planner.add(_text.text, time_text, repeat, _alarm.button_pressed and _has_time.button_pressed)
+	var who := "" if _who.selected <= 0 else _who.get_item_text(_who.selected)
+	planner.add(_text.text, time_text, repeat, _alarm.button_pressed and _has_time.button_pressed, who)
 	_text.text = ""
 	player.did("plan")
 
@@ -126,7 +139,8 @@ func refresh() -> void:
 		var label := Label.new()
 		var when := str(item["time"]) if not str(item["time"]).is_empty() else "--:--"
 		var repeat: String = {"daily": "  (every day)", "weekdays": "  (weekdays)"}.get(str(item["repeat"]), "")
-		label.text = "%s   %s%s%s" % [when, item["text"], repeat, "   [alarm]" if item["alarm"] else ""]
+		var who := "   - %s" % item["who"] if not str(item.get("who", "")).is_empty() and not str(item["time"]).is_empty() else ""
+		label.text = "%s   %s%s%s%s" % [when, item["text"], repeat, "   [alarm]" if item["alarm"] else "", who]
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if planner.is_done(item):
 			label.modulate = Color(1, 1, 1, 0.45)

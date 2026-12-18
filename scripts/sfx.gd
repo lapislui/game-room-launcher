@@ -35,7 +35,7 @@ static func stream(sound: String) -> AudioStreamWAV:
 
 static func names() -> Array[String]:
 	return ["click", "door_open", "door_close", "drawer", "pickup", "throw", "thud", "chime", "step", "sit", "engine",
-		"step_wood", "step_grass", "step_sand", "step_road", "step_stone", "step_water", "step_metal"]
+		"step_wood", "step_grass", "step_sand", "step_road", "step_stone", "step_water", "step_metal", "knock", "hey"]
 
 
 static func _make(sound: String) -> AudioStreamWAV:
@@ -120,6 +120,20 @@ static func _make(sound: String) -> AudioStreamWAV:
 		"sit":  # chair creak
 			samples = _render(0.25, func(t: float) -> float:
 				return (fmod(t * 120.0, 1.0) * 2.0 - 1.0) * 0.2 * exp(-t * 9.0))
+		"knock":  # three knuckle raps on a wooden door
+			samples = _lowpass(_render(0.75, func(t: float) -> float:
+				var out := 0.0
+				for start: float in [0.0, 0.22, 0.42]:
+					var h := t - start
+					if h >= 0.0:
+						out += (sin(TAU * 150.0 * h) * 0.7 + sin(TAU * 310.0 * h) * 0.25 + rng.randf_range(-1, 1) * 0.35) * exp(-h * 45.0)
+				return out * 0.8), 0.35)
+		"hey":  # someone whistling to get your attention: up, then down
+			samples = _render(0.9, func(t: float) -> float:
+				var f := 1500.0 + 700.0 * sin(PI * minf(t / 0.35, 1.0)) if t < 0.4 else 1900.0 - 600.0 * (t - 0.5) / 0.4
+				var on := 1.0 if t < 0.38 or t > 0.5 else 0.0
+				var fade := minf(t * 30.0, 1.0) * minf((0.9 - t) * 20.0, 1.0)
+				return sin(TAU * f * t) * 0.22 * on * fade)
 		_:
 			push_warning("Unknown sound '%s'" % sound)
 			samples = _render(0.01, func(_t: float) -> float: return 0.0)
