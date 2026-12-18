@@ -78,7 +78,7 @@ func build(skin_c: Color, shirt_c: Color, trousers_c: Color, hair_c: Color, hair
 	return self
 
 
-## Something small in the right hand: "book", "cup" or "" for nothing.
+## Something small in the right hand: "book", "cup", "tablet" or "" for nothing.
 func hold(kind: String) -> void:
 	if _prop:
 		_prop.queue_free()
@@ -98,6 +98,15 @@ func hold(kind: String) -> void:
 		pages.rotation.x = -0.9
 		pages.position = Vector3(0, 0.006, 0)
 		_prop.add_child(pages)
+	elif kind == "tablet":
+		var slab := Build.box_mesh(Vector3(0.24, 0.015, 0.17), Build.material(Color(0.1, 0.1, 0.13), 0.3))
+		slab.rotation.x = -0.9
+		_prop.add_child(slab)
+		var screen := Build.box_mesh(Vector3(0.21, 0.004, 0.14), Build.glow_material(Color(0.35, 0.85, 1.0), 1.4))
+		screen.rotation.x = -0.9
+		screen.position = Vector3(0, 0.009, 0.006)
+		_prop.add_child(screen)
+		_prop.position.x = -0.1
 	else:
 		_prop.add_child(Build.cylinder_mesh(0.04, 0.09, Build.material(Color(0.92, 0.9, 0.86), 0.4), Vector3(0, 0.02, -0.03)))
 		_prop.add_child(Build.cylinder_mesh(0.032, 0.005, Build.material(Color(0.45, 0.25, 0.1), 0.2), Vector3(0, 0.064, -0.03)))

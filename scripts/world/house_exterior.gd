@@ -3,7 +3,7 @@ extends RefCounted
 ## The outside of the house and the yard around it: white plank cladding over
 ## the room walls, flat roofs, the front porch and canopy, glowing windows,
 ## the bedroom window's frame, a path, the fence, the mailbox, the garage with
-## its roller door, a fire pit with benches, and two garden benches by the path.
+## its roller door, a fire pit with benches, two garden benches by the path, and Synvy's bench by the front door.
 ##
 ## The rooms' own walls stay as they are (the interior faces). Everything here
 ## sits just outside them, on the outdoor render layer.
@@ -325,6 +325,13 @@ func _build_yard(root: Node3D) -> void:
 		garden_bench.position = spec[0]
 		garden_bench.rotation.y = spec[1]
 		yard.add_child(garden_bench)
+	# Synvy's bench, against the house to the right of the front door. Not in
+	# the "bench" group: she's always on it, so messengers use the others.
+	var synvy_bench := GardenBench.new()
+	synvy_bench.name = "SynvyBench"
+	synvy_bench.remove_from_group("bench")
+	synvy_bench.position = Vector3(GATE_X + 2.7, 0.0, GAME_Z1 + 0.45)
+	yard.add_child(synvy_bench)
 	var bin := Materials.model("metal_trash_can")
 	var bin_body := Build.model_body("Bin", bin, Vector3(0.6, 0.98, 0.55))
 	bin_body.position = Vector3(GARAGE.position.x - 0.6, 0.07, GARAGE.end.y + 0.4)

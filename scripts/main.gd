@@ -59,6 +59,11 @@ var fishing: Fishing
 var photo_mode: PhotoMode
 var journal_ui: JournalUI
 var planner_ui: PlannerUI
+## Synvy, your task app: the client, its window, and Synvy on her bench.
+var synvy: SynvyClient
+var synvy_ui: SynvyUI
+var synvy_helper: SynvyHelper
+var synvy_session_path := "user://synvy_session.cfg"
 var letter_ui: LetterUI
 var _reminder_panel: PanelContainer
 var _reminder_label: Label
@@ -205,6 +210,7 @@ func _ready() -> void:
 
 	if scan_on_startup:
 		_start_scan(false)
+	_build_synvy()
 	_build_desktop()
 	var start_in_tray := OS.get_cmdline_user_args().has("--tray")
 	if start_in_tray:
@@ -1404,7 +1410,7 @@ func open_photo_mode() -> void:
 
 func _any_window_open() -> bool:
 	return is_menu_open() or inventory_ui.is_open() or map_hud.is_full_map_open() or sleeping \
-		or journal_ui.visible or planner_ui.visible or letter_ui.visible or photo_mode.active
+		or journal_ui.visible or planner_ui.visible or letter_ui.visible or (synvy_ui != null and synvy_ui.visible) or photo_mode.active
 
 
 ## A reminder from the planner: a banner (an alarm keeps ringing until
@@ -2231,3 +2237,41 @@ static func _duration_words(seconds: float) -> String:
 	if minutes < 60:
 		return "%d min" % minutes
 	return "%d h %d min" % [floori(minutes / 60.0), minutes % 60]
+
+
+# ---------------------------------------------------------------- Synvy (task app)
+
+func _build_synvy() -> void:
+	synvy = SynvyClient.new()
+	synvy.base_url = settings.synvy_url.strip_edges().trim_suffix("/")
+	synvy.session_path = synvy_session_path
+	add_child(synvy)
+	synvy_ui = SynvyUI.new(self, synvy)
+	synvy_ui.player = player
+	hud.add_child(synvy_ui)
+	var bench := world.find_child("SynvyBench", true, false) as Node3D
+	synvy_helper = SynvyHelper.new(self, bench)
+	world.add_child(synvy_helper)
+	# Tasks with a due time live in the planner too (so townspeople bring them).
+	synvy.tasks_changed.connect(func() -> void: SynvyPlannerLink.sync(synvy, planner))
+	synvy.signed_in_changed.connect(func(_on: bool) -> void: SynvyPlannerLink.sync(synvy, planner))
+	planner.changed.connect(func() -> void: SynvyPlannerLink.push_done(synvy, planner))
+	synvy.new_assignments.connect(_on_synvy_assignments)
+
+
+func open_synvy() -> void:
+	if not _any_window_open():
+		synvy_ui.open()
+
+
+## Someone gave you a task in Synvy: Synvy calls it out, plus a toast and a
+## Windows notification.
+func _on_synvy_assignments(alerts: Array) -> void:
+	for alert: Variant in alerts:
+		if not alert is Dictionary:
+			continue
+		var body := str(alert.get("body", "You've been given a task"))
+		show_toast("Synvy: " + body)
+		if notifier:
+			notifier.notify("New task in Synvy", body, "synvy")
+		synvy_helper.announce("New task! " + body)

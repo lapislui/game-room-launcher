@@ -48,6 +48,8 @@ func _run() -> void:
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"  # never touch the real API from tests
 	_main.desktop_folder = TEST_DESKTOP
+	_main.synvy_session_path = "user://test_synvy_session.cfg"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_synvy_session.cfg"))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TEST_DESKTOP))
 	for leftover in DirAccess.get_files_at(TEST_DESKTOP):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_DESKTOP.path_join(leftover)))
@@ -55,6 +57,7 @@ func _run() -> void:
 	_main.notifier.sender = func(script: String, xml: String) -> void: _toasts.append([script, xml])
 	_main.desktop.run_script = func(script: String) -> void: _windows_scripts.append(script)
 	_main.desktop.run_script_wait = func(script: String) -> void: _windows_scripts.append(script)
+	_main.synvy.base_url = "http://127.0.0.1:1"  # never the real server from tests
 	_main.weather.set_kind("clear", 100000.0, true)  # no surprise rain in the tests
 	_main.game_monitor.auto_poll = false
 	_main.game_monitor.lister = func() -> Array: return _fake_processes
@@ -89,6 +92,7 @@ func _run() -> void:
 	await _check_life()
 	await _check_building()
 	await _check_desktop()
+	await _check_synvy()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -2544,6 +2548,47 @@ func _check_desktop() -> void:
 	plans.clock = func() -> Dictionary: return Time.get_datetime_dict_from_system()
 	plans.items.clear()
 	plans.save()
+
+
+## Synvy sits on her own bench by the front door (not one messengers use),
+## with her tablet; E on her opens the Synvy window on the sign-in page, and
+## the planner's Synvy items are hers to manage.
+func _check_synvy() -> void:
+	var main: Node = _main
+	var synvy: SynvyHelper = main.synvy_helper
+	var bench: Node3D = synvy.bench
+	if bench == null or bench.name != "SynvyBench" or bench.is_in_group("bench"):
+		_fail("Synvy should have her own bench, kept out of the messengers' benches")
+	var seat := bench.global_transform * Vector3(0, 0, -0.04)
+	if Vector2(synvy.global_position.x, synvy.global_position.z).distance_to(Vector2(seat.x, seat.z)) > 0.05 \
+			or synvy.look.held != "tablet" or Vector2(bench.global_position.x, bench.global_position.z).distance_to(TownPeople.DOOR_POINT) > 4.0:
+		_fail("Synvy should sit on her bench by the front door with her tablet")
+	if main.town_people.free_bench() == bench:
+		_fail("Messengers must never pick Synvy's bench")
+	if not String(synvy.get_prompt()).contains("sign in") or main.synvy.signed_in():
+		_fail("Signed out, Synvy offers to sign you in ('%s')" % synvy.get_prompt())
+	synvy._greet_cool = 0.0  # she may have said hello already, earlier in the run
+	_player.global_position = Vector3(bench.global_position.x, 0.05, bench.global_position.z + 2.5)
+	await _frames(3)
+	if not synvy._bubble.visible or not synvy._bubble.text.contains("I'm Synvy"):
+		_fail("Synvy should say hello when you come past ('%s')" % synvy._bubble.text)
+	synvy.use(_player)
+	var window: SynvyUI = main.synvy_ui
+	if not window.visible or not window.login_page.visible or window.main_page.visible or not _player.input_locked:
+		_fail("E on Synvy should open her window on the sign-in page")
+	window._set_mode(true)
+	if not window.name_row.visible or window.go_button.text != "Create account":
+		_fail("Create an account should ask for your name too")
+	window.id_field.text = ""
+	window.submit()
+	if not window.status.text.contains("Fill in"):
+		_fail("Signing in with nothing filled in should say what's missing")
+	window.close()
+	if window.visible or _player.input_locked:
+		_fail("The Synvy window should close")
+	synvy.announce("New task! @alex assigned you: \"Fix the bike\"")
+	if not synvy._bubble.text.contains("Fix the bike"):
+		_fail("Synvy should call out a task someone gave you")
 
 
 ## Build mode: things snap to the grid on the ground, onto walls and onto the

@@ -31,6 +31,9 @@ var close_action := "ask"
 var notifications := true
 ## Start quietly in the tray when Windows starts.
 var start_with_windows := true
+## Where Synvy (the task app) lives. The sign-in token is kept separately
+## (user://synvy_session.cfg), never here.
+var synvy_url := "https://synvy.vercel.app"
 var last_error := ""
 
 const GRAPHICS_MODES := ["battery", "balanced", "high"]
@@ -57,6 +60,7 @@ func load_settings() -> bool:
 	close_action = "ask"
 	notifications = true
 	start_with_windows = true
+	synvy_url = "https://synvy.vercel.app"
 	last_error = ""
 	if not FileAccess.file_exists(path):
 		return true
@@ -90,6 +94,7 @@ func load_settings() -> bool:
 		close_action = "ask"
 	notifications = bool(data.get("notifications", true))
 	start_with_windows = bool(data.get("start_with_windows", true))
+	synvy_url = str(data.get("synvy_url", "https://synvy.vercel.app"))
 	return true
 
 
@@ -114,6 +119,7 @@ func save_settings() -> bool:
 		"close_action": close_action,
 		"notifications": notifications,
 		"start_with_windows": start_with_windows,
+		"synvy_url": synvy_url,
 	}
 	file.store_string(JSON.stringify(data, "\t"))
 	file.close()
