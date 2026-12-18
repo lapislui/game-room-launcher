@@ -5,6 +5,12 @@ extends AnimatableBody3D
 ## E: they say something (a speech bubble over their head): a friendly line,
 ## a hint, or what's next in your planner.
 ##
+## Waiting: at the 10-minute heads-up, whoever is bringing the reminder walks
+## to a bench in your garden (a garden bench by the path, or one you placed)
+## and sits with a book or a cup of tea. They wave when you come outside, and
+## chat if you walk up. That way they're a few steps from your door when it's
+## time.
+##
 ## Reminders: when the planner sends them, they set off (along the road and
 ## through the yard gate, not through walls) to reach you on time. They call
 ## out and wave when they spot you, tell you when they get to you, and follow
@@ -50,6 +56,11 @@ var _repeats := 0
 var _wandered_off := false
 var _knocks := 0
 var _at_shore := false
+## The bench they're waiting on (state "to_bench" or "bench").
+var bench: Node3D = null
+var _reading := true
+var _greet_cool := 0.0
+var _you_were_indoors := true
 
 
 func setup(who: String, said: Array, colours: Array, hair_style: int, walk_spots: Array[Vector2], owner_main: Node) -> void:
@@ -101,6 +112,8 @@ func _ready() -> void:
 
 
 func get_prompt() -> String:
+	if state == "bench":
+		return "[E]  Talk to %s (waiting for your %s)" % [person_name, job.get("time", "")]
 	if state == "stay" or state == "knock":
 		return "[E]  Got it, thanks %s" % person_name
 	return "[E]  Talk to %s" % person_name
@@ -108,6 +121,8 @@ func get_prompt() -> String:
 
 func use(player: Node) -> void:
 	match state:
+		"bench", "to_bench":
+			say("I'm here for your %s: %s. I'll come and get you when it's time." % [job.get("time", ""), job.get("text", "")], 6.0)
 		"fetch":
 			_tell("")
 		"stay", "knock":
@@ -118,9 +133,26 @@ func use(player: Node) -> void:
 	player.did("talk")
 
 
-## Bringing a reminder right now (or waiting with you after)?
+## Bringing a reminder right now (waiting for it on a bench, on the way, or
+## with you after)?
 func busy() -> bool:
-	return state == "fetch" or state == "knock" or state == "stay"
+	return state in ["to_bench", "bench", "fetch", "knock", "stay"]
+
+
+## Go and wait on this bench in your garden until the planner sends them.
+func wait_on(item: Dictionary, seat: Node3D) -> void:
+	job = item
+	bench = seat
+	state = "to_bench"
+	_route.clear()
+	_route_goal = Vector2(INF, INF)
+	_wait = 0.0
+
+
+## Where they sit on the bench (its seat faces the bench's +Z).
+func seat_point() -> Vector2:
+	var p := bench.global_transform * Vector3(0, 0, -0.04)
+	return Vector2(p.x, p.z)
 
 
 ## Out on an errand, including the walk back (stays out even at night).
@@ -128,8 +160,11 @@ func on_duty() -> bool:
 	return state != "wander"
 
 
-## Set off to bring you this planner item.
+## Set off to bring you this planner item (getting up off the bench if
+## they were waiting).
 func send(item: Dictionary) -> void:
+	look.hold("")
+	bench = null
 	job = item
 	state = "fetch"
 	_route.clear()
@@ -195,8 +230,13 @@ func _physics_process(delta: float) -> void:
 			_bubble.visible = false
 	_shout_cool -= delta
 	_pose_time -= delta
+	_greet_cool -= delta
 	var moving := false
 	match state:
+		"to_bench":
+			moving = _to_bench(delta)
+		"bench":
+			_on_bench(you)
 		"fetch":
 			moving = _fetch(me, you, delta)
 		"knock":
@@ -210,12 +250,18 @@ func _physics_process(delta: float) -> void:
 				_wait = randf_range(2.0, 5.0)
 		_:
 			moving = _wander(me, you, delta)
-	var ground := island.height_at(global_position.x, global_position.z)
-	if absf(global_position.z - Town.ROAD_Z) > Island.ROAD_HALF_WIDTH and global_position.x > 90.0:
-		ground = maxf(ground, Island.FLAT + 0.13)  # up on the pavement
-	global_position.y = lerpf(global_position.y, ground, minf(1.0, delta * 10.0))
+	if state == "bench":
+		global_position.y = bench.global_position.y
+	else:
+		var ground := island.height_at(global_position.x, global_position.z)
+		if absf(global_position.z - Town.ROAD_Z) > Island.ROAD_HALF_WIDTH and global_position.x > 90.0:
+			ground = maxf(ground, Island.FLAT + 0.13)  # up on the pavement
+		global_position.y = lerpf(global_position.y, ground, minf(1.0, delta * 10.0))
 	rotation.y = _heading
-	var pose := _pose if _pose_time > 0.0 else ("walk" if moving else "stand")
+	var idle := "stand"
+	if state == "bench":
+		idle = "sit_read" if _reading else "sit_sip"
+	var pose := _pose if _pose_time > 0.0 else ("walk" if moving else idle)
 	look.animate(delta, pose, _speed if moving else 0.0)
 
 
@@ -330,7 +376,51 @@ func _stay_with(me: Vector2, you: Vector2, delta: float) -> bool:
 	return false
 
 
+func _to_bench(delta: float) -> bool:
+	if not is_instance_valid(bench) or not _job_still_on():
+		_go_back()
+		return false
+	var seat := seat_point()
+	var me := Vector2(global_position.x, global_position.z)
+	if me.distance_to(seat) < 0.45:  # (routes finish within 0.4 m)
+		state = "bench"
+		global_position = Vector3(seat.x, bench.global_position.y, seat.y)
+		_heading = bench.global_rotation.y + PI
+		_reading = randf() < 0.5
+		look.hold("book" if _reading else "cup")
+		_you_were_indoors = main.is_indoors(main.player.global_position)
+		return false
+	return _follow_route(seat, WALK_SPEED * 1.6, delta)
+
+
+## Sitting on the bench: wave when you come outside (or come close), and
+## give up if the reminder goes away (ticked off, deleted, long past).
+func _on_bench(you: Vector2) -> void:
+	if not is_instance_valid(bench) or not _job_still_on():
+		_go_back()
+		return
+	_heading = bench.global_rotation.y + PI
+	var indoors: bool = main.is_indoors(main.player.global_position)
+	var came_out := _you_were_indoors and not indoors
+	_you_were_indoors = indoors
+	var distance := Vector2(global_position.x, global_position.z).distance_to(you)
+	if not indoors and _greet_cool <= 0.0 and distance < 25.0 and (came_out or distance < 8.0):
+		_greet_cool = 60.0
+		_pose = "sit_wave"
+		_pose_time = 1.8
+		say("Hi! I'm here for your %s." % job.get("time", ""), 4.0)
+
+
+func _job_still_on() -> bool:
+	var planner: Planner = main.planner
+	if planner == null or not planner.items.has(job) or planner.is_done(job):
+		return false
+	return planner.seconds_until(job) > -Planner.LATE_LIMIT * 60
+
+
 func _go_back() -> void:
+	look.hold("")
+	bench = null
 	state = "return"
 	job = {}
 	_route.clear()

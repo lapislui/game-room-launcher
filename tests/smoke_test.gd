@@ -2261,8 +2261,8 @@ func _check_life() -> void:
 	plans.check()
 	if not main._reminder_panel.visible or not main._reminder_label.text.contains("Coming up"):
 		_fail("Ten minutes before, a heads-up should appear")
-	if meera.state != "wander":
-		_fail("Meera shouldn't set off five minutes early for a 16 m walk")
+	if meera.state != "to_bench" or not meera.bench is GardenBench:
+		_fail("At the heads-up Meera should head for a garden bench to wait (%s)" % meera.state)
 	# Routes: along the road, in through the gate, round the house.
 	var to_door := people.route(Vector2(130, 26), TownPeople.DOOR_POINT)
 	if not to_door.has(people.gate_out) or not to_door.has(people.gate_in) or people.route_length(Vector2(130, 26), TownPeople.DOOR_POINT) < 130.0:
@@ -2355,6 +2355,58 @@ func _check_life() -> void:
 		_fail("Step outside and Ravi should come over and tell you (%s, '%s')" % [ravi.state, ravi._bubble.text])
 	ravi.use(_player)
 	main.day_night.set_hour(12.0)
+
+	# Waiting in the garden: at the heads-up Tom sits on a bench by the path
+	# with a book or tea, waves when you come out, then gets up when it's time.
+	var benches := get_nodes_in_group("bench").filter(func(b: Node) -> bool: return b is GardenBench)
+	if benches.size() != 2:
+		_fail("There should be two garden benches by the path (%d)" % benches.size())
+	for b: Node3D in benches:
+		if not HouseExterior.FENCE.has_point(Vector2(b.global_position.x, b.global_position.z)) \
+				or Vector2(b.global_position.x, b.global_position.z).distance_to(TownPeople.DOOR_POINT) > 6.0:
+			_fail("Garden benches should be in the yard, near the front door")
+	var tom: Townsperson = people.people[3]
+	tom.global_position = Vector3(HouseExterior.GATE_X + 1.0, 0.0, 16.0)
+	plans.items.clear()
+	var water := plans.add("Water the plants", "16:10", "once", false, "Tom")
+	_player.global_position = Vector3(0, 0.05, 2.0)  # indoors
+	_player.velocity = Vector3.ZERO
+	fake_now["hour"] = 16
+	fake_now["minute"] = 0
+	fake_now["second"] = 30
+	plans.check()
+	if tom.state != "to_bench":
+		_fail("At the heads-up Tom should go and wait in the garden (%s)" % tom.state)
+	for k in 48:
+		await _seconds(0.25)
+		if tom.state == "bench":
+			break
+	var seat: Vector2 = tom.seat_point() if tom.bench else Vector2.INF
+	if tom.state != "bench" or not tom.bench is GardenBench or Vector2(tom.global_position.x, tom.global_position.z).distance_to(seat) > 0.2 \
+			or not tom.look.held in ["book", "cup"]:
+		_fail("Tom should be sitting on a garden bench with a book or tea (%s, %s)" % [tom.state, tom.look.held])
+	if people.free_bench() == tom.bench or people.free_bench() == null:
+		_fail("The other bench is still free, Tom's isn't")
+	_player.global_position = Vector3(HouseExterior.FRONT_DOOR_X + 1.0, 0.05, HouseExterior.GAME_Z1 + 1.6)  # step outside
+	await _frames(4)
+	if not tom._bubble.text.contains("here for your 16:10"):
+		_fail("Tom should wave and say hi when you come outside ('%s')" % tom._bubble.text)
+	tom.use(_player)
+	if not tom._bubble.text.contains("come and get you") or tom.state != "bench":
+		_fail("Chatting to Tom on the bench: he's waiting for your 16:10 ('%s')" % tom._bubble.text)
+	_player.global_position = Vector3(0, 0.05, 2.0)  # back indoors
+	fake_now["minute"] = 9
+	fake_now["second"] = 45
+	plans.check()
+	if tom.state != "fetch" or tom.look.held != "" or water["sent_on"].is_empty():
+		_fail("When it's nearly time Tom should get up and come (%s, holding '%s')" % [tom.state, tom.look.held])
+	for k in 32:
+		await _seconds(0.25)
+		if tom.state == "knock":
+			break
+	if tom.state != "knock":
+		_fail("From the bench Tom should reach the front door in seconds (%s)" % tom.state)
+	tom.use(_player)
 	plans.clock = func() -> Dictionary: return Time.get_datetime_dict_from_system()
 	plans.items.clear()
 	plans.save()

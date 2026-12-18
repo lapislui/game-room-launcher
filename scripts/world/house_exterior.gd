@@ -3,7 +3,7 @@ extends RefCounted
 ## The outside of the house and the yard around it: white plank cladding over
 ## the room walls, flat roofs, the front porch and canopy, glowing windows,
 ## the bedroom window's frame, a path, the fence, the mailbox, the garage with
-## its roller door, and a fire pit with benches.
+## its roller door, a fire pit with benches, and two garden benches by the path.
 ##
 ## The rooms' own walls stay as they are (the interior faces). Everything here
 ## sits just outside them, on the outdoor render layer.
@@ -318,6 +318,13 @@ func _build_yard(root: Node3D) -> void:
 		body.position = spec[0]
 		body.rotation.y = spec[1]
 		yard.add_child(body)
+	# Two garden benches either side of the path, a few steps from the front
+	# door: somewhere to sit, and where townspeople wait with your reminders.
+	for spec in [[Vector3(GATE_X - 1.75, 0.0, GAME_Z1 + 4.8), PI / 2.0], [Vector3(GATE_X + 1.75, 0.0, GAME_Z1 + 4.8), -PI / 2.0]]:
+		var garden_bench := GardenBench.new()
+		garden_bench.position = spec[0]
+		garden_bench.rotation.y = spec[1]
+		yard.add_child(garden_bench)
 	var bin := Materials.model("metal_trash_can")
 	var bin_body := Build.model_body("Bin", bin, Vector3(0.6, 0.98, 0.55))
 	bin_body.position = Vector3(GARAGE.position.x - 0.6, 0.07, GARAGE.end.y + 0.4)

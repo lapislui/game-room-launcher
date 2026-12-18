@@ -47,6 +47,7 @@ func build_look() -> void:
 			add_child(Build.box_mesh(Vector3(1.2, 0.014, 0.75), Build.material(Color(1.0, 0.84, 0.42), 1.0), Vector3(0, 0.007, 0)))
 			add_child(Build.box_shape(Vector3(1.6, 0.02, 1.1), Vector3(0, 0.01, 0)))
 		"bench":
+			add_to_group("bench")  # townspeople can wait on it with your reminders
 			add_child(Build.box_mesh(Vector3(1.4, 0.06, 0.4), wood, Vector3(0, 0.45, 0)))
 			add_child(Build.box_mesh(Vector3(1.4, 0.3, 0.05), wood, Vector3(0, 0.68, -0.18), Vector3(-0.15, 0, 0)))
 			var metal := Build.material(Color(0.33, 0.36, 0.4), 0.4, 0.7)

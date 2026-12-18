@@ -1419,6 +1419,7 @@ func _on_reminder(item: Dictionary, soon: bool) -> void:
 		else:
 			notifier.notify("It's time", text, "plan%d" % int(item["id"]))
 	if soon:
+		town_people.wait_for(item)  # someone comes to wait in the garden
 		_reminder_label.text = "Coming up in %d minutes: %s" % [Planner.HEADS_UP, text]
 	elif item["alarm"]:
 		_reminder_label.text = Glyphs.translate("ALARM: %s\n[E]  Dismiss      [Z]  Snooze 5 min" % text)

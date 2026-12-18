@@ -16,6 +16,9 @@ var hips: Node3D  # everything above the legs hangs off this
 var torso: Node3D
 var head: Node3D
 var arm_l: Node3D
+var _prop: Node3D
+## What's in the right hand: "book", "cup" or "".
+var held := ""
 var arm_r: Node3D
 var fore_l: Node3D
 var fore_r: Node3D
@@ -73,6 +76,32 @@ func build(skin_c: Color, shirt_c: Color, trousers_c: Color, hair_c: Color, hair
 			leg_r = leg
 			shin_r = shin
 	return self
+
+
+## Something small in the right hand: "book", "cup" or "" for nothing.
+func hold(kind: String) -> void:
+	if _prop:
+		_prop.queue_free()
+		_prop = null
+	held = kind
+	if kind.is_empty() or fore_r == null:
+		return
+	_prop = Node3D.new()
+	_prop.name = "Holding"
+	_prop.position = Vector3(-0.1 if kind == "book" else 0.0, -0.3, -0.05)
+	if kind == "book":
+		var cover := Build.material(Color(0.62, 0.17, 0.2), 0.7)
+		var book := Build.box_mesh(Vector3(0.22, 0.03, 0.16), cover)
+		book.rotation.x = -0.9
+		_prop.add_child(book)
+		var pages := Build.box_mesh(Vector3(0.2, 0.032, 0.14), Build.material(Color(0.95, 0.92, 0.84), 0.9))
+		pages.rotation.x = -0.9
+		pages.position = Vector3(0, 0.006, 0)
+		_prop.add_child(pages)
+	else:
+		_prop.add_child(Build.cylinder_mesh(0.04, 0.09, Build.material(Color(0.92, 0.9, 0.86), 0.4), Vector3(0, 0.02, -0.03)))
+		_prop.add_child(Build.cylinder_mesh(0.032, 0.005, Build.material(Color(0.45, 0.25, 0.1), 0.2), Vector3(0, 0.064, -0.03)))
+	fore_r.add_child(_prop)
 
 
 static func _joint(parent: Node3D, at: Vector3) -> Node3D:
@@ -170,6 +199,25 @@ func animate(delta: float, pose: String, speed: float, look_pitch := 0.0, lean :
 			knee = [0.5, 0.2]
 			arm = [0.8, 1.2]
 			arm_z = [-0.6, 0.6]
+		"sit_read", "sit_sip", "sit_wave":  # on a bench: a book, a cup of tea, or waving
+			hip_y = 0.5
+			leg = [PI / 2.0, PI / 2.0]
+			knee = [PI / 2.0, PI / 2.0]
+			match pose:
+				"sit_read":  # book held in both hands, head down a little
+					arm = [0.75, 0.75]
+					arm_z = [0.22, -0.22]
+					elbow = [1.25, 1.25]
+				"sit_sip":  # cup in the right hand, up to the lips every few seconds
+					var sip := clampf(sin(Time.get_ticks_msec() * 0.001) * 3.0 - 2.0, 0.0, 1.0)
+					arm = [0.5, lerpf(0.55, 0.35, sip)]
+					elbow = [0.9, lerpf(1.3, 2.5, sip)]
+					arm_z = [-0.06, lerpf(0.0, -0.25, sip)]
+				_:
+					var wag := sin(Time.get_ticks_msec() * 0.012)
+					arm = [0.5, 2.7]
+					elbow = [0.9, 0.35 + wag * 0.25]
+					arm_z = [-0.06, 0.25 + wag * 0.3]
 		"wave":  # right arm up, hand swinging side to side
 			var wag := sin(Time.get_ticks_msec() * 0.012)
 			arm = [0.2, 2.7]

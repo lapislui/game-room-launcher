@@ -90,6 +90,9 @@ func nearest(reach: float) -> Townsperson:
 ## picked, or they're already busy) whoever can get to you quickest, out and
 ## about first. Null if everyone's busy.
 func pick(item: Dictionary) -> Townsperson:
+	for person in people:  # already waiting for it on a bench
+		if person.state in ["to_bench", "bench"] and int(person.job.get("id", -1)) == int(item.get("id", -2)):
+			return person
 	var who := str(item.get("who", ""))
 	for person in people:
 		if person.person_name == who and not person.busy():
@@ -113,6 +116,37 @@ func travel_seconds(item: Dictionary) -> float:
 	if person == null:
 		return -1.0
 	return route_length(_flat(person.global_position), player_goal()) / Townsperson.HURRY_SPEED
+
+
+## The 10-minute heads-up: whoever will bring this goes to wait on a bench in
+## your garden. Nothing happens if every bench is taken (they come from town
+## as usual).
+func wait_for(item: Dictionary) -> void:
+	if people.any(func(p: Townsperson) -> bool: return int(p.job.get("id", -1)) == int(item.get("id", -2))):
+		return  # someone's already on it (sent off the same second, say)
+	var person := pick(item)
+	if person == null or person.busy():
+		return
+	var seat := free_bench()
+	if seat:
+		person.wait_on(item, seat)
+
+
+## A bench in your garden nobody's on (nearest the front door first).
+func free_bench() -> Node3D:
+	var best: Node3D = null
+	var best_d := INF
+	for node in get_tree().get_nodes_in_group("bench"):
+		var seat := node as Node3D
+		if seat == null or not seat.is_inside_tree() or not HouseExterior.FENCE.has_point(_flat(seat.global_position)):
+			continue
+		if main.player.seated_on == seat or people.any(func(p: Townsperson) -> bool: return p.bench == seat):
+			continue
+		var d := _flat(seat.global_position).distance_to(DOOR_POINT)
+		if d < best_d:
+			best_d = d
+			best = seat
+	return best
 
 
 ## The planner says it's time to set off.
