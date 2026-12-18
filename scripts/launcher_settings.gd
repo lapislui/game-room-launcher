@@ -25,9 +25,16 @@ var music_volume := 0.5  # 0..1, on top of the main volume
 var third_person := false
 ## "battery" (lightest, the default), "balanced" or "high"
 var graphics := "battery"
+## Closing the window: "ask", "tray" (keep running, reminders keep coming) or "quit".
+var close_action := "ask"
+## Windows notifications for reminders, alarms and games starting or closing.
+var notifications := true
+## Start quietly in the tray when Windows starts.
+var start_with_windows := true
 var last_error := ""
 
 const GRAPHICS_MODES := ["battery", "balanced", "high"]
+const CLOSE_ACTIONS := ["ask", "tray", "quit"]
 
 
 func _init(file_path: String = DEFAULT_PATH) -> void:
@@ -47,6 +54,9 @@ func load_settings() -> bool:
 	music_volume = 0.5
 	third_person = false
 	graphics = "battery"
+	close_action = "ask"
+	notifications = true
+	start_with_windows = true
 	last_error = ""
 	if not FileAccess.file_exists(path):
 		return true
@@ -75,6 +85,11 @@ func load_settings() -> bool:
 	graphics = str(data.get("graphics", "battery"))
 	if not GRAPHICS_MODES.has(graphics):
 		graphics = "battery"
+	close_action = str(data.get("close_action", "ask"))
+	if not CLOSE_ACTIONS.has(close_action):
+		close_action = "ask"
+	notifications = bool(data.get("notifications", true))
+	start_with_windows = bool(data.get("start_with_windows", true))
 	return true
 
 
@@ -96,6 +111,9 @@ func save_settings() -> bool:
 		"music_volume": music_volume,
 		"third_person": third_person,
 		"graphics": graphics,
+		"close_action": close_action,
+		"notifications": notifications,
+		"start_with_windows": start_with_windows,
 	}
 	file.store_string(JSON.stringify(data, "\t"))
 	file.close()

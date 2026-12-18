@@ -12,6 +12,7 @@ const TEST_LIBRARY_2 := "user://test_games_roundtrip.json"
 const TEST_SETTINGS := "user://test_settings.json"
 const TEST_SAVE := "user://test_save.json"
 const TEST_PLANNER := "user://test_planner.json"
+const TEST_DESKTOP := "user://test_desktop/"
 const TEST_SETTINGS_2 := "user://test_settings_roundtrip.json"
 const SCAN_ROOT := "user://scan_test"
 const TEST_COVERS := "user://test_covers"
@@ -21,6 +22,9 @@ var _player: CharacterBody3D
 var _failures: Array[String] = []
 ## What the fake process list returns (the test plays the part of Windows).
 var _fake_processes: Array = []
+## Windows notifications and scripts the launcher would have run.
+var _toasts: Array = []
+var _windows_scripts: Array = []
 var _closed_pids: Array = []
 var _close_result := ""
 
@@ -43,7 +47,14 @@ func _run() -> void:
 	_main.load_save_on_start = false
 	_main.cover_cache_dir = TEST_COVERS
 	_main.cover_api_url = "http://127.0.0.1:1/api/v2"  # never touch the real API from tests
+	_main.desktop_folder = TEST_DESKTOP
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TEST_DESKTOP))
+	for leftover in DirAccess.get_files_at(TEST_DESKTOP):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_DESKTOP.path_join(leftover)))
 	root.add_child(_main)
+	_main.notifier.sender = func(script: String, xml: String) -> void: _toasts.append([script, xml])
+	_main.desktop.run_script = func(script: String) -> void: _windows_scripts.append(script)
+	_main.desktop.run_script_wait = func(script: String) -> void: _windows_scripts.append(script)
 	_main.weather.set_kind("clear", 100000.0, true)  # no surprise rain in the tests
 	_main.game_monitor.auto_poll = false
 	_main.game_monitor.lister = func() -> Array: return _fake_processes
@@ -77,6 +88,7 @@ func _run() -> void:
 	await _check_more_moves()
 	await _check_life()
 	await _check_building()
+	await _check_desktop()
 	await _check_save_load()
 
 	_check_library_roundtrip()
@@ -519,10 +531,13 @@ func _check_running_game() -> void:
 	var console: Node = _main.console
 	var exe: String = case_body.exe_path
 	_fake_processes = [{"pid": 4242, "name": "game", "path": "C:\\Games\\Test Game One\\game.exe"}]
+	_toasts.clear()
 	_main.game_monitor.poll_now()
 	if not _main.game_monitor.is_running(exe):
 		_fail("Monitor should see Test Game One running")
 		return
+	if not _toasts.any(func(t: Array) -> bool: return str(t[1]).contains("Now playing") and str(t[1]).contains("Test Game One")):
+		_fail("A game starting should send a 'Now playing' notification (%s)" % str(_toasts))
 	await _seconds(0.9)
 	if console.loaded_case != case_body or not console.holds_running_game():
 		_fail("A running game's case should sit in the console")
@@ -556,6 +571,8 @@ func _check_running_game() -> void:
 
 	_fake_processes = []
 	_main.game_monitor.poll_now()
+	if not _toasts.any(func(t: Array) -> bool: return str(t[1]).contains("Test Game One closed") and str(t[1]).contains("You played")):
+		_fail("A game closing should send a notification with the time played (%s)" % str(_toasts))
 	if console.is_busy() or case_body.locked:
 		_fail("Console should let go of the case once the game has exited")
 	if not String(_main._toast_label.text).contains("Test Game One closed"):
@@ -1973,7 +1990,7 @@ func _check_life() -> void:
 	# Photo mode: pause, free camera, no HUD, take a picture.
 	main.open_photo_mode()
 	var photo: PhotoMode = main.photo_mode
-	if not photo.active or not get_root().get_tree().paused or main.hud.visible or not photo.camera.current:
+	if not photo.active or not paused or main.hud.visible or not photo.camera.current:
 		_fail("P should pause, hide the HUD and switch to the photo camera")
 	var cam_before := photo.camera.global_position
 	Input.action_press("move_forward")
@@ -1985,7 +2002,7 @@ func _check_life() -> void:
 	if not FileAccess.file_exists(shot) or not main.goals.is_done("photo"):
 		_fail("Taking a photo should save a PNG (%s)" % shot)
 	photo.close()
-	if photo.active or get_root().get_tree().paused or not main.hud.visible or not _player.camera.current:
+	if photo.active or paused or not main.hud.visible or not _player.camera.current:
 		_fail("Leaving photo mode should unpause and bring the HUD back")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(shot))
 
@@ -2238,7 +2255,8 @@ func _check_life() -> void:
 	if not asha.next_line().contains("Call mum"):
 		_fail("Townspeople should mention what's next in your planner ('%s')" % asha.next_line())
 	var meera: Townsperson = people.people[2]
-	_player.global_position = meera.global_position + Vector3(16.0, 0.1, 0)
+	meera.global_position = Vector3(110.0, main.world.island.height_at(110.0, Town.ROAD_Z), Town.ROAD_Z)  # open road
+	_player.global_position = Vector3(126.0, main.world.island.height_at(126.0, Town.ROAD_Z) + 0.1, Town.ROAD_Z)
 	_player.velocity = Vector3.ZERO
 	plans.check()
 	if not main._reminder_panel.visible or not main._reminder_label.text.contains("Coming up"):
@@ -2266,9 +2284,9 @@ func _check_life() -> void:
 		shouted = shouted or meera._bubble.text.begins_with("Hey")
 		if meera.state == "stay":
 			break
-	if not shouted or meera.state != "stay" or not meera._bubble.text.contains("Call mum") \
-			or meera.global_position.distance_to(_player.global_position) > Townsperson.TALK_RANGE + 0.5:
-		_fail("Meera should call out, then come up and tell you (shouted %s, %s, %.1f m, '%s')" % [shouted, meera.state, meera.global_position.distance_to(_player.global_position), meera._bubble.text])
+	var told_gap := Vector2(meera.global_position.x - _player.global_position.x, meera.global_position.z - _player.global_position.z).length()
+	if not shouted or meera.state != "stay" or not meera._bubble.text.contains("Call mum") or told_gap > Townsperson.TALK_RANGE + 0.5:
+		_fail("Meera should call out, then come up and tell you (shouted %s, %s, %.1f m, '%s')" % [shouted, meera.state, told_gap, meera._bubble.text])
 	_player.global_position += Vector3(10.0, 0, 0)  # walk off
 	for k in 40:
 		await _seconds(0.25)
@@ -2344,6 +2362,136 @@ func _check_life() -> void:
 	_player.velocity = Vector3.ZERO
 	main.day_night.set_hour(17.0)
 	await _frames(5)
+
+
+## Windows: the tray menu, notifications for reminders and alarms (with
+## Snooze/Dismiss links that come back through the commands file), closing
+## the window (ask, hide to the tray, keep reminding), one copy at a time,
+## and the registry scripts for links, the app identity and start-up.
+func _check_desktop() -> void:
+	var main: Node = _main
+	var plans: Planner = main.planner
+	var tray: Tray = main.tray
+	if tray.menu == null or tray.menu.get_item_index(Tray.QUIT) < 0 or tray.menu.get_item_index(Tray.SNOOZE) < 0:
+		_fail("The tray menu should have Open, Snooze, Dismiss, Quit...")
+	if main.settings.close_action != "ask" or not main.settings.notifications or not main.settings.start_with_windows:
+		_fail("By default: ask on close, notifications on, start with Windows")
+	if not main._menu_controls.has("close_action") or not main._menu_controls.has("start_with_windows"):
+		_fail("Settings should have the closing and start-with-Windows options")
+	var decoded := Marshalls.base64_to_raw(Notifier.encode("héllo 'x'")).get_string_from_utf16()
+	if decoded != "héllo 'x'":
+		_fail("PowerShell -EncodedCommand text should round-trip (%s)" % decoded)
+
+	# Reminders and alarms as Windows notifications.
+	var fake_now := {"year": 2026, "month": 12, "day": 18, "hour": 9, "minute": 20, "second": 30, "weekday": 5}
+	plans.clock = func() -> Dictionary: return fake_now.duplicate()
+	plans.items.clear()
+	var item := plans.add("Stretch <now> & \"drink\" water", "09:30", "once", true)
+	var id := int(item["id"])
+	_toasts.clear()
+	plans.check()
+	var heads_up: Array = _toasts.back() if not _toasts.is_empty() else ["", ""]
+	if not str(heads_up[1]).contains("Coming up") or not str(heads_up[1]).contains("Stretch &lt;now&gt; &amp; &quot;drink&quot;") \
+			or not str(heads_up[0]).contains("CreateToastNotifier") or not str(heads_up[0]).contains("$t.Tag = 'plan%d'" % id):
+		_fail("The heads-up should be a Windows notification, text escaped (%s)" % str(heads_up))
+	fake_now["minute"] = 30
+	fake_now["second"] = 0
+	plans.check()
+	var alarm_xml := str(_toasts.back()[1])
+	if not main.is_alarm_ringing() or not alarm_xml.contains('scenario="reminder"') or not alarm_xml.contains("gameroom:snooze?id=%d" % id) \
+			or not alarm_xml.contains("gameroom:dismiss?id=%d" % id):
+		_fail("An alarm should be a notification that stays, with Snooze and Dismiss (%s)" % alarm_xml)
+	tray.refresh()
+	if tray.menu.is_item_disabled(tray.menu.get_item_index(Tray.SNOOZE)):
+		_fail("Snooze should be on in the tray menu while the alarm rings")
+	# Snooze pressed on the notification: Windows opens the link, the handler leaves it in commands.txt.
+	_toasts.clear()
+	main.desktop.send("gameroom:snooze?id=%d/" % id)
+	main.desktop.read_commands()
+	if main.is_alarm_ringing() or plans.items[0]["snooze"] != "09:35" \
+			or not _toasts.any(func(t: Array) -> bool: return str(t[0]).contains("History.Remove('plan%d'" % id)):
+		_fail("Snooze on the notification should snooze the alarm and take the notification down")
+	fake_now["minute"] = 35
+	plans.check()
+	main.desktop.send("gameroom:dismiss?id=999")
+	main.desktop.read_commands()
+	if not main.is_alarm_ringing():
+		_fail("Dismiss for another item shouldn't stop this alarm")
+	main.desktop.send("gameroom:dismiss?id=%d" % id)
+	main.desktop.read_commands()
+	if main.is_alarm_ringing() or FileAccess.file_exists(main.desktop.commands_path()):
+		_fail("Dismiss on the notification should stop the alarm (and the commands file is used up)")
+	main.tray.handle(Tray.NOTIFICATIONS)
+	var before := _toasts.size()
+	main.notifier.notify("x", "y")
+	if main.settings.notifications or main.notifier.enabled or _toasts.size() != before:
+		_fail("Turning notifications off in the tray should stop them")
+	main.tray.handle(Tray.NOTIFICATIONS)
+
+	# Closing the window: asked, hide to the tray (remembered), reminders keep coming.
+	main.request_close()
+	if not main.close_dialog.visible or main.in_tray:
+		_fail("Closing the window should ask first")
+	main.close_dialog.remember.button_pressed = true
+	main.close_dialog.pick("tray")
+	if not main.in_tray or not paused or main.settings.close_action != "tray" or RenderingServer.render_loop_enabled:
+		_fail("Hide to tray: paused, nothing drawn, choice remembered (%s, %s)" % [main.in_tray, main.settings.close_action])
+	if not _toasts.any(func(t: Array) -> bool: return str(t[1]).contains("in the tray")):
+		_fail("The first time it goes to the tray it should say reminders keep coming")
+	plans.items.clear()
+	plans.add("Call Dad", "09:45", "once", false)
+	_toasts.clear()
+	await _seconds(1.3)  # the planner ticks once a second, even paused in the tray
+	if not _toasts.any(func(t: Array) -> bool: return str(t[1]).contains("Call Dad")):
+		_fail("Reminders should still come while the game is in the tray")
+	main.request_close()  # remembered: straight to the tray, no question
+	if main.close_dialog.visible:
+		_fail("With 'hide to tray' remembered it shouldn't ask again")
+	main.desktop.send("gameroom:open")  # clicking a notification, or opening the game again
+	await _seconds(1.2)
+	if main.in_tray or paused:
+		_fail("Opening from a notification should bring the game back, unpaused")
+
+	# One copy at a time: a fresh heartbeat from another copy means hand over.
+	var other := DesktopLink.new(TEST_DESKTOP)
+	if other.other_copy_running():
+		_fail("Our own heartbeat isn't another copy")
+	var beat := FileAccess.open(other.heartbeat_path(), FileAccess.WRITE)
+	beat.store_string(JSON.stringify({"pid": OS.get_process_id() + 1, "beat": Time.get_unix_time_from_system()}))
+	beat.close()
+	if not other.other_copy_running():
+		_fail("A fresh heartbeat from another process means a copy is running")
+	beat = FileAccess.open(other.heartbeat_path(), FileAccess.WRITE)
+	beat.store_string(JSON.stringify({"pid": OS.get_process_id() + 1, "beat": Time.get_unix_time_from_system() - 30.0}))
+	beat.close()
+	if other.other_copy_running():
+		_fail("A stale heartbeat (crashed copy) shouldn't block starting")
+	other.free()
+	main.desktop.write_heartbeat()
+
+	# The Windows side, as scripts.
+	if DesktopLink.parse("gameroom:snooze?id=12") != ["snooze", 12] or DesktopLink.parse("gameroom:open/".trim_suffix("/")) != ["open", -1]:
+		_fail("gameroom: links should parse")
+	var on := DesktopLink.autostart_script(true, "C:/Games/Bob's Room/GameRoomLauncher.exe")
+	if not on.contains("CurrentVersion\\Run") or not on.contains("'\"C:\\Games\\Bob''s Room\\GameRoomLauncher.exe\" -- --tray'"):
+		_fail("Start with Windows should add a Run entry that opens it in the tray (%s)" % on)
+	if not DesktopLink.autostart_script(false, "x").contains("Remove-ItemProperty"):
+		_fail("Turning start with Windows off should remove the Run entry")
+	var links := DesktopLink.register_script("C:/Users/k/AppData/gameroom_link.vbs", "C:/Users/k/AppData/tray_icon.png")
+	if not links.contains("URL Protocol") or not links.contains('wscript.exe "C:\\Users\\k\\AppData\\gameroom_link.vbs" "%1"') \
+			or not links.contains("AppUserModelId\\" + Notifier.APP_ID) or not links.contains("DisplayName' -Value 'Game Room'"):
+		_fail("The registry script should set up gameroom: links and the Game Room identity (%s)" % links)
+	if not DesktopLink.link_handler_vbs().contains("commands.txt") or not DesktopLink.show_window_script(1234, 0).contains("ShowWindow([System.IntPtr]1234, 0)"):
+		_fail("The link handler and the window-hiding script should be right")
+	var reread := LauncherSettings.new(main.settings.path)
+	reread.load_settings()
+	if reread.close_action != "tray" or not reread.notifications or not reread.start_with_windows:
+		_fail("The closing choice and switches should be saved")
+	main.settings.close_action = "ask"
+	main.settings.save_settings()
+	plans.clock = func() -> Dictionary: return Time.get_datetime_dict_from_system()
+	plans.items.clear()
+	plans.save()
 
 
 ## Build mode: things snap to the grid on the ground, onto walls and onto the
@@ -2512,7 +2660,7 @@ func _check_building() -> void:
 	_player.velocity = Vector3.ZERO
 	await _frames(5)
 	main._open_menu()
-	if not get_root().get_tree().paused or not main._pause_page.visible or main._menu.visible:
+	if not paused or not main._pause_page.visible or main._menu.visible:
 		_fail("Esc should show the pause screen with the world paused")
 	main.open_settings()
 	if main._pause_page.visible or not main._menu.visible:
@@ -2525,16 +2673,16 @@ func _check_building() -> void:
 		_fail("The controls page should list the controls")
 	await _press_escape()
 	await _press_escape()
-	if main.is_menu_open() or get_root().get_tree().paused:
+	if main.is_menu_open() or paused:
 		_fail("Esc on the pause screen should resume")
 
 	# The title screen.
 	var title: MainMenu = main.main_menu
 	title.open()
-	if not title.is_open() or not get_root().get_tree().paused or main.hud.visible:
+	if not title.is_open() or not paused or main.hud.visible:
 		_fail("The main menu should cover the paused game")
 	title.start()
-	if title.is_open() or get_root().get_tree().paused or not main.hud.visible or _player.input_locked:
+	if title.is_open() or paused or not main.hud.visible or _player.input_locked:
 		_fail("Continue should go into the game")
 	title.open()
 	main.open_settings_from_main_menu()

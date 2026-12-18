@@ -75,9 +75,7 @@ func _ready() -> void:
 	_button("Settings", func() -> void: main.open_settings_from_main_menu())
 	_button("Controls", func() -> void: show_info(main.controls_text()))
 	_button("Credits", func() -> void: show_info(CREDITS))
-	_button("Quit", func() -> void:
-		main.save_now()
-		get_tree().quit())
+	_button("Quit", func() -> void: main.quit_launcher())
 	_info = PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.05, 0.04, 0.1, 0.92)

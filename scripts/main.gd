@@ -68,6 +68,19 @@ var _binocular_overlay: ColorRect
 var build_mode: BuildMode
 var build_bar: BuildBar
 var main_menu: MainMenu
+## Windows side: notifications, the tray icon, one copy at a time, gameroom: links.
+var notifier: Notifier
+var desktop: DesktopLink
+var desktop_folder := "user://"
+var tray: Tray
+var close_dialog: CloseDialog
+## Hidden in the tray: paused, nothing drawn, reminders still running.
+var in_tray := false
+var _paused_before_tray := false
+var _told_about_tray := false
+var _handed_off := false  # another copy was already running: this one quits
+var _desktop_applied := ""
+var _played_from := 0.0
 ## Show the title screen at start (tests turn it off).
 var show_main_menu := true
 var _pause_page: PanelContainer
@@ -137,6 +150,13 @@ const LAUNCH_TIMEOUT := 45.0  # seconds to wait for a started game to show up
 
 
 func _ready() -> void:
+	desktop = DesktopLink.new(desktop_folder)
+	if desktop.other_copy_running():
+		desktop.send("gameroom:open")  # show the copy in the tray instead
+		_handed_off = true
+		desktop.free()
+		get_tree().quit()
+		return
 	_setup_input_map()
 	_build_environment()
 	_build_rooms()
@@ -185,12 +205,18 @@ func _ready() -> void:
 
 	if scan_on_startup:
 		_start_scan(false)
-	if show_main_menu and not MainMenu.skip_once:
+	_build_desktop()
+	var start_in_tray := OS.get_cmdline_user_args().has("--tray")
+	if start_in_tray:
+		hide_to_tray.call_deferred()
+	elif show_main_menu and not MainMenu.skip_once:
 		main_menu.open.call_deferred()
 	MainMenu.skip_once = false
 
 
 func _exit_tree() -> void:
+	if _handed_off:
+		return
 	if get_tree():
 		get_tree().paused = false  # (a reload or quit from the pause screen)
 	if _scan_thread != null:
@@ -326,6 +352,8 @@ func _has_pad_event(action: String) -> bool:
 ## Whichever was used last, keyboard and mouse or a controller, sets the
 ## button names in prompts and the controls bar.
 func _input(event: InputEvent) -> void:
+	if _handed_off:
+		return
 	if is_alarm_ringing() and (event.is_action_pressed("interact") or event.is_action_pressed("sleep")):
 		dismiss_alarm(5 if event.is_action_pressed("sleep") else 0)
 		get_viewport().set_input_as_handled()
@@ -865,6 +893,23 @@ func _build_menu() -> void:
 	graphics_row.add_child(graphics)
 	_menu_controls["graphics"] = graphics
 
+	var close_row := HBoxContainer.new()
+	box.add_child(close_row)
+	var close_label := Label.new()
+	close_label.text = "Closing the window"
+	close_label.custom_minimum_size = Vector2(170, 0)
+	close_row.add_child(close_label)
+	var close_choice := OptionButton.new()
+	close_choice.add_item("Ask me")
+	close_choice.add_item("Hide to tray (keep reminding)")
+	close_choice.add_item("Quit")
+	close_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close_choice.item_selected.connect(func(_index: int) -> void: _read_menu())
+	close_row.add_child(close_choice)
+	_menu_controls["close_action"] = close_choice
+	_menu_controls["notifications"] = _menu_check(box, "Windows notifications (reminders, alarms, games)")
+	_menu_controls["start_with_windows"] = _menu_check(box, "Start with Windows, in the tray")
+
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 16)
@@ -877,10 +922,7 @@ func _build_menu() -> void:
 	var quit_button := Button.new()
 	quit_button.text = "Quit launcher"
 	quit_button.custom_minimum_size = Vector2(140, 40)
-	quit_button.pressed.connect(func() -> void:
-		save_now()
-		get_tree().quit()
-	)
+	quit_button.pressed.connect(quit_launcher)
 	var reset_button := Button.new()
 	reset_button.text = "Start over (reset the house and island)"
 	reset_button.pressed.connect(func() -> void:
@@ -936,9 +978,7 @@ func _build_pause_page(center: CenterContainer) -> void:
 				save_now()
 				_menu.get_meta("root").visible = false
 				main_menu.open()],
-			["Quit launcher", func() -> void:
-				save_now()
-				get_tree().quit()]]:
+			["Quit launcher", quit_launcher]]:
 		var button := Button.new()
 		button.text = spec[0]
 		button.custom_minimum_size = Vector2(300, 38)
@@ -1013,6 +1053,9 @@ func open_settings_from_main_menu() -> void:
 
 ## Esc / B while the menu is up: back a page, or close it.
 func menu_back() -> void:
+	if close_dialog and close_dialog.visible:
+		close_dialog.pick("cancel")
+		return
 	if not is_menu_open():
 		return
 	if _pause_page.visible:
@@ -1091,6 +1134,9 @@ func _open_menu() -> void:
 	_menu_controls["third_person"].set_pressed_no_signal(settings.third_person)
 	_menu_controls["music"].set_value_no_signal(settings.music_volume)
 	_menu_controls["graphics"].select(LauncherSettings.GRAPHICS_MODES.find(settings.graphics))
+	_menu_controls["close_action"].select(LauncherSettings.CLOSE_ACTIONS.find(settings.close_action))
+	_menu_controls["notifications"].set_pressed_no_signal(settings.notifications)
+	_menu_controls["start_with_windows"].set_pressed_no_signal(settings.start_with_windows)
 	_menu.get_meta("root").visible = true
 	_show_page(_pause_page)
 	get_tree().paused = true
@@ -1102,6 +1148,8 @@ func _close_menu() -> void:
 	get_tree().paused = false
 	if not settings.save_settings():
 		show_toast(settings.last_error, true)
+	if notifier:
+		apply_desktop_settings()
 	_unlock_input()
 
 
@@ -1118,6 +1166,9 @@ func _read_menu() -> void:
 	settings.third_person = _menu_controls["third_person"].button_pressed
 	settings.music_volume = _menu_controls["music"].value
 	settings.graphics = LauncherSettings.GRAPHICS_MODES[maxi(0, _menu_controls["graphics"].selected)]
+	settings.close_action = LauncherSettings.CLOSE_ACTIONS[maxi(0, _menu_controls["close_action"].selected)]
+	settings.notifications = _menu_controls["notifications"].button_pressed
+	settings.start_with_windows = _menu_controls["start_with_windows"].button_pressed
 	_apply_settings()
 
 
@@ -1193,7 +1244,7 @@ func _apply_light_quality() -> void:
 func _update_power() -> void:
 	var minimised := DisplayServer.get_name() != "headless" \
 		and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
-	var hidden := minimised or (not _focused and game_monitor != null and not game_monitor.current().is_empty())
+	var hidden := minimised or in_tray or (not _focused and game_monitor != null and not game_monitor.current().is_empty())
 	RenderingServer.render_loop_enabled = not hidden
 	if hidden:
 		Engine.max_fps = HIDDEN_FPS
@@ -1204,8 +1255,10 @@ func _update_power() -> void:
 
 
 func _notification(what: int) -> void:
+	if _handed_off:
+		return
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		save_now()
+		request_close()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_focused = false
 		_update_power()
@@ -1358,6 +1411,13 @@ func _any_window_open() -> bool:
 ## dismissed). Someone from town also comes in person (planner.send_messenger).
 func _on_reminder(item: Dictionary, soon: bool) -> void:
 	var text := Planner.describe(item)
+	if notifier:
+		if soon:
+			notifier.notify("Coming up in %d minutes" % Planner.HEADS_UP, text, "plan%d" % int(item["id"]))
+		elif item["alarm"]:
+			notifier.alarm("Alarm", text, int(item["id"]))
+		else:
+			notifier.notify("It's time", text, "plan%d" % int(item["id"]))
 	if soon:
 		_reminder_label.text = "Coming up in %d minutes: %s" % [Planner.HEADS_UP, text]
 	elif item["alarm"]:
@@ -1387,6 +1447,8 @@ func _ring_alarm(delta: float) -> void:
 func dismiss_alarm(snooze_minutes := 0) -> void:
 	if _alarm_item.is_empty():
 		return
+	if notifier:
+		notifier.withdraw("plan%d" % int(_alarm_item["id"]))
 	if snooze_minutes > 0:
 		planner.snooze(int(_alarm_item["id"]), snooze_minutes)
 		show_toast("Snoozed for %d minutes." % snooze_minutes)
@@ -1710,7 +1772,11 @@ func _sync_running() -> void:
 			console.eject()
 		if not _last_running.is_empty():
 			var gone := _case_for_exe(_last_running)
-			show_toast("%s closed." % (gone.game_name if gone else _last_running.get_file().get_basename()))
+			var gone_name: String = gone.game_name if gone else _last_running.get_file().get_basename()
+			show_toast("%s closed." % gone_name)
+			if notifier:
+				var played := Time.get_unix_time_from_system() - _played_from
+				notifier.notify("%s closed" % gone_name, "You played for %s." % _duration_words(played) if _played_from > 0.0 else "", "game")
 		_last_running = ""
 		return
 	if exe == _pending_launch:
@@ -1720,6 +1786,10 @@ func _sync_running() -> void:
 		return
 	if exe != _last_running and not console.is_busy() and _pending_launch.is_empty():
 		library.mark_played(exe)  # started outside the launcher
+	if exe != _last_running:
+		_played_from = float(game_monitor.started_at.get(exe, Time.get_unix_time_from_system()))
+		if notifier:
+			notifier.notify("Now playing", case_body.game_name, "game")
 	_last_running = exe
 	if not case_body.held:
 		console.show_running(case_body)
@@ -1743,6 +1813,8 @@ func _close_game(exe: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if _handed_off:
+		return
 	if _underwater:
 		_underwater.visible = not player.driving and player.is_underwater()
 	if _binocular_overlay:
@@ -2034,3 +2106,127 @@ func reset_world(reload := true) -> void:
 	load_save_on_start = false
 	if reload:
 		get_tree().reload_current_scene()
+
+
+# ---------------------------------------------------------------- Windows: tray, notifications, closing
+
+func _build_desktop() -> void:
+	notifier = Notifier.new()
+	add_child(desktop)
+	desktop.command.connect(_on_desktop_command)
+	tray = Tray.new(self)
+	add_child(tray)
+	close_dialog = CloseDialog.new()
+	add_child(close_dialog)
+	close_dialog.chosen.connect(_on_close_chosen)
+	# Reminders and game detection keep running while the game waits in the tray.
+	planner.process_mode = Node.PROCESS_MODE_ALWAYS
+	game_monitor.process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().auto_accept_quit = false
+	if _windows_build():
+		var icon := ProjectSettings.globalize_path(desktop_folder.path_join("tray_icon.png"))
+		(load("res://assets/icons/tray.png") as Texture2D).get_image().save_png(icon)
+		desktop.register(icon)
+	apply_desktop_settings()
+
+
+## Running as the exported .exe on Windows (not from the editor or tests).
+func _windows_build() -> bool:
+	return OS.get_name() == "Windows" and OS.has_feature("template")
+
+
+## Notifications on or off, start with Windows or not (only touches the
+## registry when that setting actually changed).
+func apply_desktop_settings() -> void:
+	notifier.enabled = settings.notifications
+	var wanted := "autostart=%s" % settings.start_with_windows
+	if _windows_build() and wanted != _desktop_applied:
+		desktop.set_autostart(settings.start_with_windows, OS.get_executable_path())
+	_desktop_applied = wanted
+	settings.save_settings()
+	if tray:
+		tray.refresh()
+
+
+## The window's X (or Alt+F4): ask, hide to the tray, or quit, as set.
+func request_close() -> void:
+	save_now()
+	match settings.close_action:
+		"tray":
+			hide_to_tray()
+		"quit":
+			quit_launcher()
+		_:
+			if not close_dialog.visible:
+				close_dialog.open()
+
+
+func _on_close_chosen(choice: String, remember: bool) -> void:
+	if remember:
+		settings.close_action = choice
+		settings.save_settings()
+	match choice:
+		"tray":
+			hide_to_tray()
+		"quit":
+			quit_launcher()
+
+
+func quit_launcher() -> void:
+	save_now()
+	if notifier and game_monitor and not game_monitor.current().is_empty():
+		var case_body := _case_for_exe(game_monitor.current())
+		notifier.notify("Still running", "%s is still running." % (case_body.game_name if case_body else game_monitor.current().get_file().get_basename()), "game")
+	get_tree().quit()
+
+
+## Off the screen and the taskbar, into the tray: the island pauses and
+## nothing is drawn, but reminders, alarms and game detection carry on.
+func hide_to_tray() -> void:
+	if in_tray:
+		return
+	in_tray = true
+	_paused_before_tray = get_tree().paused
+	get_tree().paused = true
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+		if tray.indicator:
+			desktop.set_window_hidden(true)
+	_update_power()
+	if not _told_about_tray:
+		_told_about_tray = true
+		notifier.notify("Game Room is in the tray", "Your reminders and alarms keep coming. Click the icon to open it, or right-click it to quit.", "tray")
+
+
+func show_from_tray() -> void:
+	if DisplayServer.get_name() != "headless":
+		if in_tray and tray.indicator:
+			desktop.set_window_hidden(false)
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_move_to_foreground()
+	if not in_tray:
+		return
+	in_tray = false
+	get_tree().paused = _paused_before_tray
+	_update_power()
+
+
+## A gameroom: link from a notification (or another copy of the game).
+func _on_desktop_command(text: String) -> void:
+	var parsed := DesktopLink.parse(text)
+	var id: int = parsed[1]
+	match str(parsed[0]):
+		"open":
+			show_from_tray()
+		"snooze", "dismiss":
+			if is_alarm_ringing() and (id < 0 or int(_alarm_item["id"]) == id):
+				dismiss_alarm(5 if parsed[0] == "snooze" else 0)
+
+
+static func _duration_words(seconds: float) -> String:
+	var minutes := floori(seconds / 60.0)
+	if minutes < 1:
+		return "under a minute"
+	if minutes < 60:
+		return "%d min" % minutes
+	return "%d h %d min" % [floori(minutes / 60.0), minutes % 60]
