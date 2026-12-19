@@ -2,6 +2,8 @@
 
 [![Test and build](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/lapislui/game-room-launcher/actions/workflows/build.yml)
 
+**Moved:** new work continues at [game-room-launcher-kenney](https://github.com/lapislui/game-room-launcher-kenney), which has the full history plus Kenney CC0 models. This repo is no longer updated.
+
 A game launcher you walk around in. Your installed PC games are real-size game cases in a 3D gamer's room built in Godot 4.8: your most recently played stand face-out on wall ledges by the TV, the rest spine-out in bookcases. Pick one up, turn it over, carry it to the console and drop it in, and the game starts. The launcher knows when a game is running, however you started it, and can close it for you. The room is meant to be handled like Phasmophobia or Nomad Drive: doors, drawers, light switches, a flashlight, a TV and a remote, a radio, chairs and a bed to sit in, things to pick up and throw. Step out of the front door and the house sits on an island, with a yard and garage, a road into a small town, woods and hills, the sea, and a sun and moon going round. There's a sports car in the garage.
 
 ![The game room: RGB strips, neon sign, wall TV, recently played games on the ledges, sofa, PC desk, arcade cabinet](docs/room.png)
